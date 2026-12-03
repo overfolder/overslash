@@ -17,8 +17,14 @@
 //!    `CryptoProvider::get_default()` — `redis`, `ureq` — either panic on the
 //!    ambiguity or fall back to ring, which has no ML-KEM at all.
 //!
-//! Every binary calls [`install_default_provider`] first thing in `main`. The
-//! unit tests pin (1) so a feature change fails CI instead of downgrading TLS.
+//! Every binary calls [`install_default_provider`] first thing in `main`
+//! (`scripts/check-tls-install.sh` enforces it), as do the library choke
+//! points where a missing default means a panic or a silent downgrade (the
+//! Valkey TLS connect, the API's embeddings init). This crate is the only way
+//! a binary picks a provider: it hands out no `ClientConfig` or client
+//! builder, so every client reads the same process default. The unit tests
+//! pin (1), and the `client_hello` wire tests check what reqwest and redis
+//! actually send.
 
 #![forbid(unsafe_code)]
 
@@ -35,11 +41,11 @@ pub fn provider() -> CryptoProvider {
     rustls::crypto::aws_lc_rs::default_provider()
 }
 
-/// Install [`provider`] as the process default and check that the default now
-/// in force leads with [`PREFERRED_KX_GROUP`].
+/// Install [`provider`] as the process default and return the default now in
+/// force, after checking it leads with [`PREFERRED_KX_GROUP`].
 ///
-/// Idempotent: a second call finds the provider already installed and only
-/// re-checks it.
+/// Idempotent: a second call finds the provider already installed, re-checks
+/// it and returns the same `Arc`.
 ///
 /// # Panics
 ///
@@ -47,16 +53,17 @@ pub fn provider() -> CryptoProvider {
 /// build lost `prefer-post-quantum`. Both are build/boot bugs that would
 /// quietly downgrade every outbound handshake to classical key exchange, so
 /// refusing to start is the right outcome.
-pub fn install_default_provider() {
+pub fn install_default_provider() -> &'static Arc<CryptoProvider> {
     // An `Err` only means a provider was already installed; the check below
     // decides whether that one is acceptable.
     let _ = provider().install_default();
     let installed =
         CryptoProvider::get_default().expect("a rustls crypto provider was just installed");
     assert_post_quantum_first(installed);
+    installed
 }
 
-fn assert_post_quantum_first(provider: &Arc<CryptoProvider>) {
+fn assert_post_quantum_first(provider: &CryptoProvider) {
     let first = provider.kx_groups.first().map(|g| g.name());
     assert_eq!(
         first,
@@ -64,6 +71,37 @@ fn assert_post_quantum_first(provider: &Arc<CryptoProvider>) {
         "the process-default rustls provider must offer {PREFERRED_KX_GROUP:?} first \
          (is rustls built without `prefer-post-quantum`, or was another provider installed?)",
     );
+}
+
+/// Listen on a loopback port, accept one TLS connection and return the
+/// `supported_groups` its ClientHello offered, in order. The handshake is
+/// never completed: the client sees an error, the test reads the groups.
+///
+/// For wire tests: point a real client (reqwest, redis) at
+/// `localhost:{port}` and assert on what it actually sent.
+///
+/// # Panics
+///
+/// On any socket error or a malformed ClientHello; test-only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn capture_client_hello_groups() -> (u16, std::thread::JoinHandle<Vec<NamedGroup>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut acceptor = rustls::server::Acceptor::default();
+        loop {
+            acceptor.read_tls(&mut stream).unwrap();
+            if let Some(accepted) = acceptor.accept().map_err(|(e, _)| e).unwrap() {
+                return accepted
+                    .client_hello()
+                    .named_groups()
+                    .unwrap_or_default()
+                    .to_vec();
+            }
+        }
+    });
+    (port, handle)
 }
 
 #[cfg(test)]
@@ -83,11 +121,23 @@ mod tests {
     }
 
     #[test]
-    fn installed_default_is_post_quantum_first() {
+    fn install_is_idempotent_and_post_quantum_first() {
+        let first = install_default_provider();
+        let second = install_default_provider();
+        assert!(Arc::ptr_eq(first, second));
+        assert_eq!(first.kx_groups[0].name(), PREFERRED_KX_GROUP);
+    }
+
+    #[test]
+    fn a_default_client_config_is_post_quantum_first() {
         install_default_provider();
-        install_default_provider(); // idempotent
-        let installed = CryptoProvider::get_default().unwrap();
-        assert_eq!(installed.kx_groups[0].name(), PREFERRED_KX_GROUP);
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        assert_eq!(
+            config.crypto_provider().kx_groups[0].name(),
+            PREFERRED_KX_GROUP
+        );
     }
 
     #[test]
@@ -97,6 +147,6 @@ mod tests {
         classical
             .kx_groups
             .retain(|g| g.name() != NamedGroup::X25519MLKEM768);
-        assert_post_quantum_first(&Arc::new(classical));
+        assert_post_quantum_first(&classical);
     }
 }

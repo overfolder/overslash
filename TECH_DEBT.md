@@ -18,6 +18,12 @@ Removing it needs hf-hub to depend on `ureq` with `default-features = false`
 ort's build script also uses ureq+ring to download ONNX Runtime at build time;
 that is build-only and carries no secrets.
 
+Inbound is the other residue: the API load balancer (`infra/modules/api-lb`)
+negotiates `X25519MLKEM768` with TLS 1.3 clients, but its
+`ssl_min_tls_version` is still `TLS_1_2`, and a TLS 1.2 client gets classical
+X25519 only. Raising it to `TLS_1_3` waits on checking which callers still
+speak 1.2.
+
 ---
 
 ## Langfuse carries two API generations in one template

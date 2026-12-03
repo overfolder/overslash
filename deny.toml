@@ -25,41 +25,6 @@ unmaintained = "all"
 # knowing; `cargo update -p <crate>` is almost always enough.
 yanked = "deny"
 ignore = [
-    # rsa 0.9.10 — Marvin Attack, a timing side channel in PKCS#1 v1.5
-    # *decryption / signing with a private key* (CVSS 5.9). No fixed release.
-    # Reaches us only through jsonwebtoken's `rust_crypto` backend, which
-    # compiles every algorithm in. We sign and verify HS256 exclusively
-    # (`EncodingKey::from_secret` / `DecodingKey::from_secret` with a fixed
-    # `Algorithm::HS256`, crates/overslash-api/src/services/jwt.rs); no RSA key
-    # is ever loaded, so the vulnerable code is linked but unreachable.
-    # Re-check on review: is an `rsa` 0.10 with the constant-time fix out, and
-    # has jsonwebtoken moved to it (or grown per-algorithm features)?
-    { id = "RUSTSEC-2023-0071", reason = "rsa: Marvin timing attack needs a private RSA key; we only use HS256 via jsonwebtoken, no RSA key is ever loaded. No upstream fix. review-by: 2026-12-22" },
-
-    # crypto-bigint 0.5.5 — secret-dependent branches in operations meant to
-    # be constant-time (RUSTSEC-2026-0387, unscored). The only fix is 0.7.6, a
-    # semver-major; elliptic-curve 0.13 pins ^0.5 and no jsonwebtoken release
-    # has moved off it, so there is nothing compatible to bump to. Reaches us
-    # only through jsonwebtoken's `rust_crypto` backend (p256/p384 ->
-    # elliptic-curve), which compiles every algorithm in. We never use an EC
-    # algorithm: HS256 in services/jwt.rs and RS256 in
-    # services/google_directory.rs; no EC key is ever constructed, so the
-    # vulnerable arithmetic is linked but unreachable. Re-check on review: has
-    # jsonwebtoken moved to elliptic-curve 0.14 / crypto-bigint 0.7, or grown
-    # per-algorithm features? Alternative: its `aws_lc_rs` backend.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint: timing side channels in EC arithmetic; reaches us only via jsonwebtoken's rust_crypto p256/p384, and we never use an EC algorithm or key. Fix is a semver-major (0.7.6) no dependent has adopted. review-by: 2026-12-22" },
-
-    # curve25519-dalek 4.1.3 — wrong results from scalar multiplication in the
-    # AVX-512 backend (RUSTSEC-2026-0620). The fix is 5.1.0, a semver-major;
-    # ed25519-dalek 2.x pins ^4, and jsonwebtoken 11 depends on ed25519-dalek
-    # 2.x, so there is nothing compatible to bump to. Reaches us only through
-    # jsonwebtoken's `rust_crypto` backend, which compiles EdDSA in. We never
-    # use it: HS256 in services/jwt.rs, RS256 in services/google_directory.rs;
-    # no Ed25519 key is ever constructed. TLS X25519 / X25519MLKEM768 is
-    # aws-lc-rs, not dalek. Re-check on review: has jsonwebtoken moved to
-    # ed25519-dalek 3 / curve25519-dalek 5?
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 scalar-mult bug; reaches us only via jsonwebtoken's rust_crypto EdDSA, and we never use EdDSA or an Ed25519 key. Fix 5.1.0 is a semver-major no dependent has adopted. review-by: 2026-12-22" },
-
     # paste 1.0.15 — unmaintained (the author archived it), not a
     # vulnerability. A proc-macro: it runs at build time only and contributes
     # no runtime code. Pulled in by tokenizers (via fastembed) and rav1e (via
@@ -114,6 +79,14 @@ multiple-versions = "allow"
 # The only wildcards in the tree are intra-workspace `path = "../…"` deps,
 # which carry no version by design. Every registry dependency is versioned.
 wildcards = "allow"
+# Outbound TLS is rustls on aws-lc-rs with hybrid post-quantum key exchange
+# first (crates/overslash-tls). OpenSSL/native-tls would be a second TLS
+# stack that ignores that provider; fastembed's defaults used to pull both
+# in. Ban them so a dependency's default features can't bring them back.
+deny = [
+    { crate = "openssl-sys", reason = "outbound TLS must be rustls/aws-lc-rs (crates/overslash-tls), not OpenSSL" },
+    { crate = "native-tls", reason = "outbound TLS must be rustls/aws-lc-rs (crates/overslash-tls), not native-tls" },
+]
 
 [sources]
 # crates.io only. A git or alternate-registry dependency bypasses the
