@@ -200,6 +200,11 @@ jobs:
       - name: Rust version gate (Dockerfiles vs rust-toolchain.toml)
         run: bash scripts/check-rust-version.sh
 
+      # Nothing but bash and git, like the gates above. Every binary must
+      # install the post-quantum TLS provider first thing in main.
+      - name: TLS provider gate (every main installs overslash-tls)
+        run: bash scripts/check-tls-install.sh
+
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           # Pinned explicitly rather than left to the action's `stable` default:
