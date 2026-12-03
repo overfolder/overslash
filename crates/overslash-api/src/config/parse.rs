@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn previous_id_defaults_to_active_minus_one() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::remove_var("SECRETS_ENCRYPTION_KEY_ACTIVE_ID");
             std::env::remove_var("SECRETS_ENCRYPTION_KEY_PREVIOUS_ID");
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn active_id_reads_env_when_set() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_ACTIVE_ID", "7");
         }
@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn previous_id_reads_env_when_set() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_PREVIOUS_ID", "5");
         }
@@ -490,7 +490,7 @@ mod tests {
         // would re-tag new writes with the historical id while the
         // active slot holds new key bytes, breaking decryption of every
         // old blob. The helper must surface the typo.
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_ACTIVE_ID", "256");
         }
@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn active_id_panics_on_non_numeric_value() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_ACTIVE_ID", "not-a-number");
         }
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn previous_id_panics_on_unparseable_value() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_PREVIOUS_ID", "not-a-number");
         }
@@ -532,7 +532,7 @@ mod tests {
     fn empty_env_falls_back_to_default() {
         // Empty string is treated as "unset" — Cloud Run secret mounts
         // sometimes materialise unset vars as empty strings.
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             std::env::set_var("SECRETS_ENCRYPTION_KEY_ACTIVE_ID", "");
             std::env::set_var("SECRETS_ENCRYPTION_KEY_PREVIOUS_ID", "");
