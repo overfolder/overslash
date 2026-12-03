@@ -49,6 +49,17 @@ ignore = [
     # per-algorithm features? Alternative: its `aws_lc_rs` backend.
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint: timing side channels in EC arithmetic; reaches us only via jsonwebtoken's rust_crypto p256/p384, and we never use an EC algorithm or key. Fix is a semver-major (0.7.6) no dependent has adopted. review-by: 2026-12-22" },
 
+    # curve25519-dalek 4.1.3 — wrong results from scalar multiplication in the
+    # AVX-512 backend (RUSTSEC-2026-0620). The fix is 5.1.0, a semver-major;
+    # ed25519-dalek 2.x pins ^4, and jsonwebtoken 11 depends on ed25519-dalek
+    # 2.x, so there is nothing compatible to bump to. Reaches us only through
+    # jsonwebtoken's `rust_crypto` backend, which compiles EdDSA in. We never
+    # use it: HS256 in services/jwt.rs, RS256 in services/google_directory.rs;
+    # no Ed25519 key is ever constructed. TLS X25519 / X25519MLKEM768 is
+    # aws-lc-rs, not dalek. Re-check on review: has jsonwebtoken moved to
+    # ed25519-dalek 3 / curve25519-dalek 5?
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 scalar-mult bug; reaches us only via jsonwebtoken's rust_crypto EdDSA, and we never use EdDSA or an Ed25519 key. Fix 5.1.0 is a semver-major no dependent has adopted. review-by: 2026-12-22" },
+
     # paste 1.0.15 — unmaintained (the author archived it), not a
     # vulnerability. A proc-macro: it runs at build time only and contributes
     # no runtime code. Pulled in by tokenizers (via fastembed) and rav1e (via
