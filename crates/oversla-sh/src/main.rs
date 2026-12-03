@@ -6,6 +6,9 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Before any TLS client exists: post-quantum-first aws-lc-rs as the
+    // process default (crates/overslash-tls).
+    overslash_tls::install_default_provider();
     let _ = dotenvy::dotenv();
 
     tracing_subscriber::fmt()

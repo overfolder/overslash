@@ -49,7 +49,12 @@ serde_yaml = { version = "0.9", optional = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
 strsim = "0.11"
-fastembed = { version = "7", optional = true }
+# Default features swapped for the rustls ones: the defaults link OpenSSL
+# (native-tls) for the runtime model download from huggingface.co and for
+# ort's build-time ONNX Runtime download. With rustls, hf-hub's ureq client
+# uses the process-default provider (overslash-tls: aws-lc-rs, hybrid
+# X25519MLKEM768 first) instead of the system OpenSSL.
+fastembed = { version = "7", optional = true, default-features = false, features = ["onnx", "image-models", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls"] }
 # Builds vendored libpg_query (C toolchain + libclang for bindgen). Kept
 # behind `sql_policy` so the default build never pays for it.
 pg_query = { version = "18", optional = true }

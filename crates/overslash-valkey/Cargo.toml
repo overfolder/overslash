@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 overslash-env = { path = "../overslash-env" }
+overslash-tls = { path = "../overslash-tls" }
 redis = { workspace = true, features = ["token-based-authentication"] }
 rustls = { workspace = true }
 reqwest = { workspace = true }

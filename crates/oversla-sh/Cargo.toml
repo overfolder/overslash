@@ -11,6 +11,7 @@ name = "oversla-sh"
 path = "src/main.rs"
 
 [dependencies]
+overslash-tls = { path = "../overslash-tls" }
 overslash-env = { path = "../overslash-env" }
 overslash-valkey = { path = "../overslash-valkey" }
 axum = { workspace = true }

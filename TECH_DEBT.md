@@ -4,6 +4,22 @@ Known workarounds and deferred improvements.
 
 ---
 
+## ring is still linked, only unused
+
+The workspace pins aws-lc-rs as the rustls provider (hybrid `X25519MLKEM768`
+first; `overslash-tls`), but `ring` is still compiled in: hf-hub 0.5 (via
+fastembed) depends on `ureq` with default features, and ureq's default
+`rustls` feature turns on `rustls/ring` so it has a fallback provider. ureq
+only falls back to ring when no process default is installed, and every binary
+installs one before any client exists (and refuses to boot if the default in
+force is not post-quantum-first), so ring is never used for a handshake.
+Removing it needs hf-hub to depend on `ureq` with `default-features = false`
+(`rustls-no-provider`), or a fastembed release on hf-hub 1.x that does.
+ort's build script also uses ureq+ring to download ONNX Runtime at build time;
+that is build-only and carries no secrets.
+
+---
+
 ## Langfuse carries two API generations in one template
 
 `services/langfuse.yaml` models both Langfuse read surfaces side by side: the

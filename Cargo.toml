@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/overslash-env", "crates/overslash-valkey", "crates/overslash-core", "crates/overslash-db", "crates/overslash-api", "crates/overslash-mcp", "crates/overslash-mcp-puppet", "crates/overslash-cli", "crates/oversla-sh", "crates/overslash-metrics", "crates/overslash-metrics-exporter", "crates/overslash-fakes", "tests/mock-target"]
+members = ["crates/overslash-env", "crates/overslash-tls", "crates/overslash-valkey", "crates/overslash-core", "crates/overslash-db", "crates/overslash-api", "crates/overslash-mcp", "crates/overslash-mcp-puppet", "crates/overslash-cli", "crates/oversla-sh", "crates/overslash-metrics", "crates/overslash-metrics-exporter", "crates/overslash-fakes", "tests/mock-target"]
 
 [workspace.package]
 edition = "2024"
@@ -26,9 +26,11 @@ dotenvy = "0.15"
 rand = "0.10"
 jsonwebtoken = { version = "11", features = ["rust_crypto"] }
 redis = { version = "1.2", features = ["tokio-comp", "connection-manager", "tokio-rustls-comp"] }
-# Named only to pin the crypto provider `redis`'s TLS path uses (CASA 6.7.1);
-# aws-lc-rs is already in the tree via reqwest.
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+# Named to pin the process-wide crypto provider (CASA 6.7.1; see
+# crates/overslash-tls). aws-lc-rs is already in the tree via reqwest.
+# `prefer-post-quantum` must stay: `default-features = false` drops it, and
+# without it rustls offers classical X25519 ahead of hybrid X25519MLKEM768.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 dashmap = "6"
 clap = { version = "4", features = ["derive", "env"] }
 rust-embed = { version = "8", features = ["mime-guess", "interpolate-folder-path", "debug-embed"] }

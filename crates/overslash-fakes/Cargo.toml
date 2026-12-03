@@ -14,6 +14,7 @@ name = "overslash-fakes"
 path = "src/bin/overslash_fakes.rs"
 
 [dependencies]
+overslash-tls = { path = "../overslash-tls" }
 axum = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
