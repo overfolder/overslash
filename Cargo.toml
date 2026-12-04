@@ -30,7 +30,7 @@ rand = "0.10"
 # aws-lc-rs backend (same library as TLS): drops the RustCrypto rsa /
 # crypto-bigint / curve25519-dalek stack and its advisories. HS256 and RS256
 # output is byte-identical to the rust_crypto backend.
-jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 redis = { version = "1.2", features = ["tokio-comp", "connection-manager", "tokio-rustls-comp"] }
 # The provider and its features (aws-lc-rs, prefer-post-quantum) are owned by
 # crates/overslash-tls, the only place a binary picks a TLS provider. Crates
