@@ -55,7 +55,7 @@ pub enum JwtError {
 /// Mint a JWT signed with HMAC-SHA256.
 pub fn mint(secret: &[u8], claims: &Claims) -> Result<String, JwtError> {
     let key = EncodingKey::from_secret(secret);
-    let token = jsonwebtoken::encode(&Header::default(), claims, &key)?;
+    let token = jsonwebtoken::encode(&Header::new(Algorithm::HS256), claims, &key)?;
     Ok(token)
 }
 
@@ -143,7 +143,11 @@ pub fn mint_secret_request(
     claims: &SecretRequestClaims,
 ) -> Result<String, JwtError> {
     let key = EncodingKey::from_secret(secret);
-    Ok(jsonwebtoken::encode(&Header::default(), claims, &key)?)
+    Ok(jsonwebtoken::encode(
+        &Header::new(Algorithm::HS256),
+        claims,
+        &key,
+    )?)
 }
 
 /// Decode the configured `signing_key` into raw bytes. Hex-encoded keys are
@@ -217,7 +221,11 @@ pub fn mint_mcp_request_state(
     claims: &McpRequestStateClaims,
 ) -> Result<String, JwtError> {
     let key = EncodingKey::from_secret(secret);
-    Ok(jsonwebtoken::encode(&Header::default(), claims, &key)?)
+    Ok(jsonwebtoken::encode(
+        &Header::new(Algorithm::HS256),
+        claims,
+        &key,
+    )?)
 }
 
 pub fn verify_mcp_request_state(

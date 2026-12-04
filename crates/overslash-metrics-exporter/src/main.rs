@@ -34,6 +34,9 @@ const METRIC_PREFIX: &str = "custom.googleapis.com/overslash/business";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    // Before any TLS client exists: post-quantum-first aws-lc-rs as the
+    // process default (crates/overslash-tls).
+    overslash_tls::install_default_provider();
     init_tracing();
 
     let database_url = overslash_env::required("DATABASE_URL")?;

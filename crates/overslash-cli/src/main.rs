@@ -265,6 +265,9 @@ fn resolve_host(flag: Option<String>) -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Before any TLS client exists: post-quantum-first aws-lc-rs as the
+    // process default (crates/overslash-tls).
+    overslash_tls::install_default_provider();
     // Load .env BEFORE the args are resolved, so the env fallbacks behind
     // --host / --port (and clap's own `env = "…"` flags elsewhere) see values
     // from the dotenv file rather than only the real process env.

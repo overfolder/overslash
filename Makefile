@@ -1,4 +1,4 @@
-.PHONY: local local-db local-down dev dev-api dev-dashboard down net test require-services check line-count check-rust-version check-decisions diff-stats allocate-decision fmt clippy migrate new-migration schema sqlx-prepare check-sqlx mock-target install-hooks \
+.PHONY: local local-db local-down dev dev-api dev-dashboard down net test require-services check line-count check-rust-version check-tls-install check-decisions diff-stats allocate-decision fmt clippy migrate new-migration schema sqlx-prepare check-sqlx mock-target install-hooks \
        tofu-init tofu-fmt tofu-validate tofu-plan tofu-apply tofu-destroy \
        infra-shutdown infra-resume worktree-clean \
        dashboard-static web-build web build install \
@@ -271,10 +271,14 @@ require-services:
 	@bash scripts/check-test-services.sh
 
 # CI check: line counts + rust version + decision numbering + fmt + clippy + test
-check: line-count check-rust-version check-decisions require-services
+check: line-count check-rust-version check-tls-install check-decisions require-services
 	cargo fmt --check
 	cargo clippy --workspace -- -D warnings
 	@$(MAKE) --no-print-directory test
+
+# Every binary's main installs the post-quantum TLS provider (overslash-tls).
+check-tls-install:
+	bash scripts/check-tls-install.sh
 
 # Every .rs under crates/*/src must stay under 1000 lines (mirrors CI).
 line-count:

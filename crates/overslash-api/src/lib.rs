@@ -941,6 +941,11 @@ pub async fn init_embeddings(db: &PgPool) -> (Arc<dyn Embedder>, bool) {
 
     #[cfg(feature = "embeddings")]
     {
+        // fastembed downloads the model through hf-hub's ureq client, which
+        // uses the process-default rustls provider and falls back to ring
+        // (classical key exchange only) when none is installed. The binary
+        // installed it already; this covers in-process callers (tests).
+        overslash_tls::install_default_provider();
         let cache_dir =
             overslash_env::optional("OVERSLASH_EMBED_CACHE_DIR").map(std::path::PathBuf::from);
         match overslash_core::embeddings::FastembedEmbedder::new(cache_dir) {
