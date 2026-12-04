@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/overfolder/overslash/compare/v0.29.0...v0.30.0) (2026-12-04)
+
+
+### Features
+
+* **tls:** require hybrid post-quantum key exchange on outbound TLS ([#916](https://github.com/overfolder/overslash/issues/916)) ([b5cdd90](https://github.com/overfolder/overslash/commit/b5cdd90e645c1a81fc4cc021d4f17ccc8c4745e9))
+
 ## [0.29.0](https://github.com/overfolder/overslash/compare/v0.28.0...v0.29.0) (2026-11-24)
 
 
