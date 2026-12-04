@@ -67,11 +67,13 @@ resource "google_cloudbuild_trigger" "deploy" {
   # Cloud Build minutes and churn Cloud Run revisions with identical
   # images tagged by new commit SHAs.
   # Includes the path deps oversla-sh compiles in (overslash-env, and the
-  # Valkey client it shares with the API); a change there changes the binary.
+  # Valkey client it shares with the API, and the TLS provider pin in
+  # overslash-tls); a change there changes the binary.
   included_files = [
     "crates/oversla-sh/**",
     "crates/overslash-env/**",
     "crates/overslash-valkey/**",
+    "crates/overslash-tls/**",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",

@@ -1,0 +1,26 @@
+[package]
+name = "overslash-tls"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `capture_client_hello_groups`, for wire tests in other crates (dev-deps only).
+test-support = []
+
+[dependencies]
+# This crate owns the rustls feature set. `prefer-post-quantum` puts hybrid
+# X25519MLKEM768 first in aws-lc-rs's default key exchange groups; without it
+# (and `default-features = false` drops it) rustls offers classical X25519
+# first and only sends a key share for that.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+
+[dev-dependencies]
+overslash-tls = { path = ".", features = ["test-support"] }
+reqwest = { workspace = true }
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

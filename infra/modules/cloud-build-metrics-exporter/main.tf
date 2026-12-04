@@ -81,6 +81,8 @@ resource "google_cloudbuild_trigger" "deploy" {
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/overslash-metrics-exporter/**",
+    # The process-wide rustls provider pin (post-quantum key exchange).
+    "crates/overslash-tls/**",
     ".sqlx/**",
   ]
 

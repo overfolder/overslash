@@ -107,7 +107,11 @@ impl Valkey {
         }
         let tls = matches!(info.addr(), redis::ConnectionAddr::TcpTls { .. });
         if tls {
-            install_crypto_provider();
+            // `redis` builds its rustls config from the process-default
+            // provider; with both ring and aws-lc-rs linked there is none
+            // unless one is installed. Binaries already did this in `main`;
+            // this covers library callers (tests, embedders).
+            overslash_tls::install_default_provider();
         }
         let invalid = |msg: String| {
             RedisError::from((ErrorKind::InvalidClientConfig, "invalid Valkey config", msg))
@@ -169,14 +173,6 @@ impl Valkey {
 fn has_certificates(pem: &str) -> bool {
     let mut certs = CertificateDer::pem_slice_iter(pem.as_bytes()).peekable();
     certs.peek().is_some() && certs.all(|c| c.is_ok())
-}
-
-/// `redis` builds its rustls config from the process-default provider. The
-/// API links both `ring` and `aws-lc-rs` (via reqwest), so there is no
-/// unambiguous default and the first TLS connect would panic. Pin aws-lc-rs;
-/// an `Err` only means a provider is already installed, which is fine.
-fn install_crypto_provider() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 #[cfg(test)]

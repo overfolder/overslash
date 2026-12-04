@@ -12,6 +12,7 @@ name = "overslash-metrics-exporter"
 path = "src/main.rs"
 
 [dependencies]
+overslash-tls = { path = "../overslash-tls" }
 overslash-env = { path = "../overslash-env" }
 overslash-db = { path = "../overslash-db" }
 anyhow = { workspace = true }
