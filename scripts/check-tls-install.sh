@@ -2,7 +2,7 @@
 #
 # Every binary must install the post-quantum TLS provider before it builds a
 # TLS client: `overslash_tls::install_default_provider()` as the first thing
-# in `main` (D-NEXT, crates/overslash-tls). A binary that forgets falls back
+# in `main` (D153, crates/overslash-tls). A binary that forgets falls back
 # to whatever each library picks — ureq picks ring, which has no ML-KEM — so
 # its handshakes are classical X25519 and harvest-now-decrypt-later applies.
 #
