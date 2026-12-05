@@ -718,6 +718,49 @@ pub async fn kernel_update_service(
         }
     }
 
+    // Which fields the request touched, by name. Bindings and the URL are
+    // recorded as touched, not by value: a URL can carry a token in its query.
+    let changed_fields: Vec<&str> = [
+        ("name", input.name.is_some()),
+        ("connection_id", input.connection_id.is_some()),
+        ("credentials", touches_credentials),
+        ("config", input.config.is_some()),
+        ("url", input.url.is_some()),
+        (
+            "use_default_connection",
+            input.use_default_connection.is_some(),
+        ),
+        ("auth_mode", input.auth_mode.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(field, touched)| touched.then_some(field))
+    .collect();
+    let _ = scope
+        .log_audit(overslash_db::repos::audit::AuditEntry {
+            org_id: ctx.org_id,
+            identity_id: Some(auth_identity),
+            action: "service.updated",
+            resource_type: Some("service_instance"),
+            resource_id: Some(id),
+            detail: serde_json::json!({
+                "name": &detail.name,
+                "previous_name": (existing.name != detail.name).then_some(&existing.name),
+                "template_key": &existing.template_key,
+                "owner_identity_id": existing.owner_identity_id,
+                "changed_fields": changed_fields,
+                "connection_id": row_connection_id,
+                "previous_connection_id": existing.connection_id,
+                "auth_mode": new_auth_mode.as_deref().or(existing.auth_mode.as_deref()),
+                "auth_mode_changed": mode_changed,
+                "bound_credential_slots": row_credentials.keys().collect::<Vec<_>>(),
+                "status": &detail.status,
+                "previous_status": &existing.status,
+            }),
+            description: None,
+            ip_address: None,
+        })
+        .await;
+
     // The owner *after* the update, which is also the owner before it: nothing
     // here moves an instance between owners, so one audience covers both.
     super::fire_service_event(

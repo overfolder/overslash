@@ -2818,3 +2818,110 @@ async fn consent_context_includes_org() {
         "org_slug must be non-empty"
     );
 }
+
+/// Enrolling an MCP client (consent finish) and an admin revoking it each
+/// leave a row in the org audit log.
+#[tokio::test]
+#[allow(clippy::disallowed_methods)] // stamping the client's org needs raw SQL
+async fn mcp_client_enroll_and_revoke_are_audited() {
+    let pool = common::test_pool().await;
+    let (base, client) = common::start_api_with_dev_auth(pool.clone()).await;
+    let redirect = "http://127.0.0.1:9991/callback";
+    let client_id = register_client(&client, &base, redirect).await;
+    let (_, challenge) = pkce();
+
+    let login = client
+        .get(format!("{base}/auth/dev/token"))
+        .send()
+        .await
+        .unwrap();
+    let session_cookie = login
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .find_map(|v| {
+            v.to_str()
+                .ok()
+                .filter(|s| s.starts_with("__Host-oss_session="))
+        })
+        .and_then(|c| c.split(';').next())
+        .unwrap()
+        .to_string();
+
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let url = format!(
+        "{base}/oauth/authorize?response_type=code&client_id={}\
+         &redirect_uri={}&code_challenge={}&code_challenge_method=S256&scope=mcp",
+        urlencoding::encode(&client_id),
+        urlencoding::encode(redirect),
+        urlencoding::encode(&challenge),
+    );
+    let r = no_redirect
+        .get(&url)
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    let consent_loc = r.headers()[reqwest::header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_string();
+    let _ = common::finish_oauth_consent_new(&base, &consent_loc, &session_cookie, "audited-agent")
+        .await;
+
+    let audit = |action: &'static str| {
+        let client = client.clone();
+        let base = base.clone();
+        let cookie = session_cookie.clone();
+        async move {
+            let resp = client
+                .get(format!("{base}/v1/audit?action={action}"))
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), 200);
+            resp.json::<Vec<Value>>().await.unwrap()
+        }
+    };
+
+    let enrolled = audit("mcp_client.enrolled").await;
+    assert_eq!(enrolled.len(), 1, "one enrollment row: {enrolled:?}");
+    assert_eq!(enrolled[0]["detail"]["client_id"], client_id);
+    assert_eq!(enrolled[0]["detail"]["mode"], "new");
+    assert_eq!(
+        enrolled[0]["resource_id"], enrolled[0]["detail"]["agent_identity_id"],
+        "the row points at the enrolled agent"
+    );
+
+    // A root-registered client belongs to no org and is invisible to the
+    // admin surface; stamp it with the org it enrolled into.
+    sqlx::query(
+        "UPDATE oauth_mcp_clients SET org_id = \
+         (SELECT org_id FROM mcp_client_agent_bindings WHERE client_id = $1 LIMIT 1) \
+         WHERE client_id = $1",
+    )
+    .bind(&client_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let resp = client
+        .post(format!(
+            "{base}/v1/oauth/mcp-clients/{}/revoke",
+            urlencoding::encode(&client_id)
+        ))
+        .header("cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let revoked = audit("oauth_mcp_client.revoked").await;
+    assert_eq!(revoked.len(), 1, "one revoke row: {revoked:?}");
+    assert_eq!(revoked[0]["resource_type"], "oauth_mcp_client");
+    assert_eq!(revoked[0]["detail"]["client_id"], client_id);
+}

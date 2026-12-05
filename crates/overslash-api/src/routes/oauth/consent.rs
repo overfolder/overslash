@@ -459,6 +459,7 @@ pub(super) async fn consent_finish(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     headers: HeaderMap,
+    ip: crate::extractors::ClientIp,
     Path(request_id): Path<String>,
     Json(body): Json<ConsentFinishRequest>,
 ) -> Result<Json<ConsentFinishResponse>, AppError> {
@@ -721,6 +722,28 @@ pub(super) async fn consent_finish(
         !resolved_elicitation,
     )
     .await?;
+
+    // An MCP client now holds a binding that will mint tokens acting as this
+    // agent — the enrollment is the grant, so it is recorded here rather than
+    // at each token exchange.
+    let _ = OrgScope::new(pending.org_id, state.db_pool(&ext))
+        .log_audit(overslash_db::repos::audit::AuditEntry {
+            org_id: pending.org_id,
+            identity_id: Some(pending.user_identity_id),
+            action: "mcp_client.enrolled",
+            resource_type: Some("identity"),
+            resource_id: Some(agent_identity_id),
+            detail: json!({
+                "client_id": &pending.client_id,
+                "client_name": &client.client_name,
+                "mode": &body.mode,
+                "agent_identity_id": agent_identity_id,
+                "elicitation_enabled": resolved_elicitation,
+            }),
+            description: None,
+            ip_address: ip.0.as_deref(),
+        })
+        .await;
 
     // Fetch the agent's email (if any) so the access-token JWT carries a
     // sensible `email` claim. Agents usually inherit the owner's email

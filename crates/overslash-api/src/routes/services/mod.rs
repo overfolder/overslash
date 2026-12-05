@@ -546,6 +546,26 @@ async fn delete_service(
                 });
     }
 
+    let _ = scope
+        .log_audit(AuditEntry {
+            org_id: auth.org_id,
+            identity_id: auth.identity_id,
+            action: "service.deleted",
+            resource_type: Some("service_instance"),
+            resource_id: Some(instance.id),
+            detail: serde_json::json!({
+                "name": &instance.name,
+                "template_key": &instance.template_key,
+                "owner_identity_id": instance.owner_identity_id,
+                "status": &instance.status,
+                "connection_id": conn_id,
+                "connection_deleted": connection_deleted,
+            }),
+            description: None,
+            ip_address: ip.0.as_deref(),
+        })
+        .await;
+
     // After the cascade, so a subscriber that refetches on this does not race
     // the connection cleanup and re-render a service that is already gone.
     platform_services::fire_service_event(

@@ -27,9 +27,10 @@ use super::util::fmt_time;
 use crate::{
     AppState,
     error::AppError,
-    extractors::{AdminAcl, ReqExt},
+    extractors::{AdminAcl, ClientIp, ReqExt},
 };
-use overslash_db::repos::{mcp_refresh_token, oauth_mcp_client};
+use overslash_db::OrgScope;
+use overslash_db::repos::{audit::AuditEntry, mcp_refresh_token, oauth_mcp_client};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -65,21 +66,38 @@ async fn revoke(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     acl: AdminAcl,
+    ip: ClientIp,
     Path(client_id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     // Only revoke clients stamped for the admin's own org. A client belonging
     // to another org — or a root/NULL-org client — is treated as not found so
     // the admin surface can't reach across the org boundary.
-    match oauth_mcp_client::get_by_client_id(state.db(&ext), &client_id).await? {
-        Some(c) if c.org_id == Some(acl.0.org_id) => {}
+    let client = match oauth_mcp_client::get_by_client_id(state.db(&ext), &client_id).await? {
+        Some(c) if c.org_id == Some(acl.0.org_id) => c,
         _ => return Err(AppError::NotFound("mcp client not found".into())),
-    }
+    };
     let found = oauth_mcp_client::revoke(state.db(&ext), &client_id).await?;
     if !found {
         return Err(AppError::NotFound("mcp client not found".into()));
     }
     let revoked_tokens =
         mcp_refresh_token::revoke_all_for_client(state.db(&ext), &client_id).await?;
+    let _ = OrgScope::new(acl.0.org_id, state.db_pool(&ext))
+        .log_audit(AuditEntry {
+            org_id: acl.0.org_id,
+            identity_id: acl.0.identity_id,
+            action: "oauth_mcp_client.revoked",
+            resource_type: Some("oauth_mcp_client"),
+            resource_id: Some(client.id),
+            detail: json!({
+                "client_id": &client_id,
+                "client_name": &client.client_name,
+                "revoked_refresh_tokens": revoked_tokens,
+            }),
+            description: None,
+            ip_address: ip.0.as_deref(),
+        })
+        .await;
     Ok((
         StatusCode::OK,
         Json(json!({

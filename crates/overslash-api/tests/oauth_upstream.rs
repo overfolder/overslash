@@ -479,3 +479,81 @@ async fn idempotent_initiate_returns_existing_flow() {
         .unwrap();
     assert_eq!(first["flow_id"], second["flow_id"]);
 }
+
+/// Completing the upstream flow and revoking the connection each leave an
+/// `mcp_upstream_connection` row in the org audit log.
+#[tokio::test]
+async fn connect_and_revoke_are_audited() {
+    allow_loopback();
+    let upstream = start_mock_upstream().await;
+    let pool = common::test_pool().await;
+    let (base, client, session, identity, _org) = dev_session(pool).await;
+    let cookie = format!("__Host-oss_session={session}");
+
+    let body: Value = client
+        .post(format!("{base}/v1/mcp_upstream/initiate"))
+        .header("cookie", &cookie)
+        .json(&json!({
+            "as_issuer": format!("http://{upstream}"),
+            "upstream_resource": format!("http://{upstream}/mcp"),
+            "scopes": ["read"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let flow_id = body["flow_id"].as_str().unwrap().to_string();
+    let r = client
+        .get(format!(
+            "{base}/oauth/upstream/callback?code=anycode&state={flow_id}"
+        ))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    let audit = |action: &'static str| {
+        let client = client.clone();
+        let base = base.clone();
+        let cookie = cookie.clone();
+        async move {
+            let rows: Vec<Value> = client
+                .get(format!("{base}/v1/audit?action={action}"))
+                .header("cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            rows
+        }
+    };
+
+    let connected = audit("mcp_upstream_connection.connected").await;
+    assert_eq!(connected.len(), 1, "one connected row: {connected:?}");
+    assert_eq!(connected[0]["resource_type"], "mcp_upstream_connection");
+    assert_eq!(
+        connected[0]["detail"]["upstream_resource"],
+        format!("http://{upstream}/mcp")
+    );
+    let connection_id = connected[0]["resource_id"].as_str().unwrap().to_string();
+
+    let r = client
+        .post(format!(
+            "{base}/v1/identities/{identity}/mcp_upstream_connections/{connection_id}/revoke"
+        ))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+
+    let revoked = audit("mcp_upstream_connection.revoked").await;
+    assert_eq!(revoked.len(), 1, "one revoked row: {revoked:?}");
+    assert_eq!(revoked[0]["resource_id"], connection_id);
+    assert_eq!(revoked[0]["identity_id"], identity.to_string());
+}

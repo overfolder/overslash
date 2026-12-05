@@ -49,8 +49,10 @@ use crate::{
     services::{oauth_upstream as svc, outbound_tls, short_url, ssrf_guard},
 };
 use overslash_core::crypto;
+use overslash_db::OrgScope;
 use overslash_db::repos::{
-    identity, mcp_upstream_connection, mcp_upstream_flow, mcp_upstream_token, membership,
+    audit::AuditEntry, identity, mcp_upstream_connection, mcp_upstream_flow, mcp_upstream_token,
+    membership,
 };
 
 pub fn router() -> Router<AppState> {
@@ -111,6 +113,7 @@ async fn revoke_connection(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     session: SessionAuth,
+    ip: ClientIp,
     Path((identity_id, connection_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, AppError> {
     require_owns_identity(&state, &ext, &session, identity_id).await?;
@@ -122,6 +125,21 @@ async fn revoke_connection(
     }
     mcp_upstream_token::supersede_all(state.db(&ext), connection_id).await?;
     mcp_upstream_connection::mark_revoked(state.db(&ext), connection_id).await?;
+    let _ = OrgScope::new(conn.org_id, state.db_pool(&ext))
+        .log_audit(AuditEntry {
+            org_id: conn.org_id,
+            identity_id: Some(session.identity_id),
+            action: "mcp_upstream_connection.revoked",
+            resource_type: Some("mcp_upstream_connection"),
+            resource_id: Some(conn.id),
+            detail: serde_json::json!({
+                "identity_id": conn.identity_id,
+                "upstream_resource": &conn.upstream_resource,
+            }),
+            description: None,
+            ip_address: ip.0.as_deref(),
+        })
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -533,6 +551,7 @@ async fn callback(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     headers: HeaderMap,
+    ip: ClientIp,
     Query(params): Query<CallbackParams>,
 ) -> Result<Response, AppError> {
     if let Some(err) = params.error {
@@ -643,6 +662,24 @@ async fn callback(
     )
     .await?;
     mcp_upstream_connection::mark_ready(state.db(&ext), connection.id).await?;
+    // The org-side twin of `connection.created` for upstream MCP servers: an
+    // identity now holds a credential for a third-party resource.
+    let _ = OrgScope::new(connection.org_id, state.db_pool(&ext))
+        .log_audit(AuditEntry {
+            org_id: connection.org_id,
+            identity_id: Some(flow.identity_id),
+            action: "mcp_upstream_connection.connected",
+            resource_type: Some("mcp_upstream_connection"),
+            resource_id: Some(connection.id),
+            detail: serde_json::json!({
+                "identity_id": connection.identity_id,
+                "upstream_resource": &connection.upstream_resource,
+                "scope": tokens.scope.as_deref(),
+            }),
+            description: None,
+            ip_address: ip.0.as_deref(),
+        })
+        .await;
 
     Ok(connected_html(&flow.upstream_resource))
 }
