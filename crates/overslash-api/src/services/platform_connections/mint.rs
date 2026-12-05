@@ -27,6 +27,8 @@ fn ctx_from_state(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: None,
+        client_ip: None,
     }
 }
 

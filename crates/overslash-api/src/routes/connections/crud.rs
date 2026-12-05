@@ -386,6 +386,8 @@ pub(super) async fn upgrade_connection_scopes(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: org_scope.impersonated_by(),
+        client_ip: ip.0.clone(),
     };
     // Mint the upgrade flow at the connection's own identity — the callback
     // rejects a flow whose identity differs from the row it upgrades. Going

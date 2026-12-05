@@ -176,6 +176,7 @@ mod secret_reveal_step_up;
 mod secrets_chain_visibility;
 mod secrets_dashboard;
 mod security_headers;
+mod service_audit;
 mod service_auth_modes;
 mod service_connection_cleanup;
 mod service_deleted_secret;

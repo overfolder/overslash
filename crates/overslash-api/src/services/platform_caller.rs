@@ -32,6 +32,25 @@ pub struct PlatformCallContext {
     /// Shared HTTP client for outbound calls (e.g. the URL shortener,
     /// upstream OAuth providers).
     pub http_client: reqwest::Client,
+    /// The `X-Overslash-As` caller when the request is impersonated. Audit
+    /// rows a kernel writes through [`Self::audit_scope`] record it, as the
+    /// route-level handlers' extracted scopes do.
+    pub impersonated_by: Option<Uuid>,
+    /// Client IP for the kernel's audit rows. `None` where the entry point has
+    /// none to give (MCP dispatch, platform actions, nested kernel calls).
+    pub client_ip: Option<String>,
+}
+
+impl PlatformCallContext {
+    /// An `OrgScope` for this call that carries the impersonator, so audit
+    /// rows written through it attribute the request the same way the
+    /// route-extracted scope would.
+    pub fn audit_scope(&self) -> OrgScope {
+        match self.impersonated_by {
+            Some(by) => OrgScope::new_impersonated(self.org_id, self.db.clone(), by),
+            None => OrgScope::new(self.org_id, self.db.clone()),
+        }
+    }
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -89,6 +108,8 @@ pub async fn invoke(
         registry: Arc::clone(&state.registry),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: None,
     };
 
     handler.call(ctx, params).await

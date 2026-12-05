@@ -14,6 +14,14 @@ const EVENT_VALUES = [
 	'identity.adopted',
 	'identity.deleted',
 	'permission.changed',
+	'service.created',
+	'service.updated',
+	'service.status_changed',
+	'service.deleted',
+	'mcp_client.enrolled',
+	'oauth_mcp_client.revoked',
+	'mcp_upstream_connection.connected',
+	'mcp_upstream_connection.revoked',
 	'org.creator_admin_added',
 	'membership.removed'
 ];
@@ -48,7 +56,10 @@ const RESOURCE_VALUES = [
 	'identity',
 	'permission_rule',
 	'service',
+	'service_instance',
 	'mcp',
+	'oauth_mcp_client',
+	'mcp_upstream_connection',
 	'org_invite',
 	'webhook'
 ];

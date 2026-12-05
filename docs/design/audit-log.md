@@ -36,9 +36,12 @@ permission_rule.deleted  approval.created   approval.resolved
 action.executed      connection.created     connection.deleted
 byoc_credential.created  byoc_credential.deleted
 webhook.created      webhook.deleted
+service.created      service.updated        service.deleted
+mcp_client.enrolled  oauth_mcp_client.revoked
+mcp_upstream_connection.connected  mcp_upstream_connection.revoked
 ```
 
-16 total action types.
+Representative, not exhaustive — every mutating handler or kernel picks a name in this shape.
 
 ### IP address capture
 
