@@ -98,7 +98,7 @@ pub async fn kernel_import_connection(
         return Err(AppError::BadRequest("access_token is required".into()));
     }
 
-    let scope = OrgScope::new(ctx.org_id, ctx.db.clone());
+    let scope = ctx.audit_scope();
     // Bind imported connections to the OWNER identity (ceiling root), same as the
     // orchestrated create path, so every agent under a user shares one connection
     // (D22). on_behalf_of, when given, must still name that owner; audit below is

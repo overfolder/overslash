@@ -61,6 +61,7 @@ pub(super) async fn initiate_connection(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     WriteAcl(acl): WriteAcl,
+    scope: OrgScope,
     ip: ClientIp,
     headers: HeaderMap,
     Json(req): Json<InitiateConnectionRequest>,
@@ -76,6 +77,8 @@ pub(super) async fn initiate_connection(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: ip.0.clone(),
     };
     // Merge the singular alias into the plural list (dedup preserves order).
     let mut pin_service_ids = req.pin_service_ids;
@@ -175,6 +178,7 @@ pub(super) async fn import_connection(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     WriteAcl(acl): WriteAcl,
+    scope: OrgScope,
     ip: ClientIp,
     headers: HeaderMap,
     Json(req): Json<ImportConnectionRequest>,
@@ -190,6 +194,8 @@ pub(super) async fn import_connection(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: ip.0.clone(),
     };
     // Merge the singular alias into the plural list (dedup preserves order).
     let mut pin_service_ids = req.pin_service_ids;

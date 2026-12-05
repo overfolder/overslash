@@ -29,7 +29,7 @@ pub async fn kernel_create_service(
             "the 'http' service is system-managed; instances cannot be created".into(),
         ));
     }
-    let scope = OrgScope::new(ctx.org_id, ctx.db.clone());
+    let scope = ctx.audit_scope();
     let auth_identity = ctx.identity_id.ok_or_else(|| {
         AppError::BadRequest("creating a service requires an identity-bound API key".into())
     })?;
@@ -420,10 +420,37 @@ pub async fn kernel_create_service(
                     "auto_approve_level": &grant_row.auto_approve_level,
                 }),
                 description: None,
-                ip_address: None,
+                ip_address: ctx.client_ip.as_deref(),
             })
             .await;
     }
+
+    // After the grants, which can still roll the row back. Every entry point
+    // (REST, MCP, the platform `create_service` action) funnels through here,
+    // so this is the one place the creation is recorded. Credentials are
+    // recorded as which slots are bound, never what they are bound to.
+    let _ = scope
+        .log_audit(overslash_db::repos::audit::AuditEntry {
+            org_id: ctx.org_id,
+            identity_id: Some(auth_identity),
+            action: "service.created",
+            resource_type: Some("service_instance"),
+            resource_id: Some(row.id),
+            detail: serde_json::json!({
+                "name": &row.name,
+                "template_key": &row.template_key,
+                "template_source": &row.template_source,
+                "owner_identity_id": row.owner_identity_id,
+                "status": &row.status,
+                "auth_mode": &row.auth_mode,
+                "connection_id": row.connection_id,
+                "bound_credential_slots": row.credentials.keys().collect::<Vec<_>>(),
+                "group_ids": group_grants.iter().map(|g| g.group_id).collect::<Vec<_>>(),
+            }),
+            description: None,
+            ip_address: ctx.client_ip.as_deref(),
+        })
+        .await;
 
     // A binding naming a secret that doesn't exist (yet) is not a credential.
     // Should the gate not derive, classify the bindings as stored rather
@@ -528,6 +555,8 @@ pub async fn kernel_create_service(
             registry: ctx.registry.clone(),
             config: ctx.config.clone(),
             http_client: ctx.http_client.clone(),
+            impersonated_by: ctx.impersonated_by,
+            client_ip: ctx.client_ip.clone(),
         };
         let connect_input = crate::services::platform_connections::CreateConnectionInput {
             service: None,
