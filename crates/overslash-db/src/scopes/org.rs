@@ -55,6 +55,13 @@ impl OrgScope {
         }
     }
 
+    /// The `X-Overslash-As` caller this scope was built for, if any. Exposed so
+    /// work handed off to a kernel can rebuild an equivalent scope and keep
+    /// attributing its audit rows to the impersonator.
+    pub fn impersonated_by(&self) -> Option<Uuid> {
+        self.impersonated_by_identity_id
+    }
+
     /// The org this scope is bound to. Exposed for logging / audit only —
     /// never pass it back into a query as a filter, because every scope
     /// method already does that.

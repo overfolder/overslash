@@ -89,6 +89,8 @@ fn ctx_from_acl(
     state: &AppState,
     ext: &axum::http::Extensions,
     acl: &OrgAcl,
+    scope: &OrgScope,
+    ip: &ClientIp,
 ) -> Result<PlatformCallContext> {
     let identity_id = acl.identity_id.ok_or_else(|| {
         AppError::Forbidden("identity-bound credential required for this operation".into())
@@ -103,6 +105,8 @@ fn ctx_from_acl(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: ip.0.clone(),
     })
 }
 
@@ -205,6 +209,8 @@ async fn list_services(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: None,
     };
     let mut summaries = platform_services::kernel_list_services(ctx, admin_view_all).await?;
     if let Some(conn) = q.connection {
@@ -305,6 +311,8 @@ async fn get_service(
         registry: state.registry.clone(),
         config: state.config.clone(),
         http_client: state.http_client.clone(),
+        impersonated_by: scope.impersonated_by(),
+        client_ip: None,
     };
     let detail = platform_services::kernel_get_service(
         ctx,
@@ -321,9 +329,11 @@ async fn create_service(
     State(state): State<AppState>,
     ReqExt(ext): ReqExt,
     WriteAcl(acl): WriteAcl,
+    scope: OrgScope,
+    ip: ClientIp,
     Json(req): Json<CreateServiceInput>,
 ) -> Result<Json<ServiceInstanceDetail>> {
-    let ctx = ctx_from_acl(&state, &ext, &acl)?;
+    let ctx = ctx_from_acl(&state, &ext, &acl, &scope, &ip)?;
     let detail = platform_services::kernel_create_service(ctx, req).await?;
     Ok(Json(detail))
 }
@@ -362,6 +372,7 @@ async fn update_service(
     ReqExt(ext): ReqExt,
     WriteAcl(acl): WriteAcl,
     scope: OrgScope,
+    ip: ClientIp,
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateServiceInput>,
 ) -> Result<Json<ServiceInstanceDetail>> {
@@ -374,7 +385,7 @@ async fn update_service(
     }
     require_owner_or_admin(&scope, &instance, &acl).await?;
 
-    let ctx = ctx_from_acl(&state, &ext, &acl)?;
+    let ctx = ctx_from_acl(&state, &ext, &acl, &scope, &ip)?;
     let detail = platform_services::kernel_update_service(ctx, id, req).await?;
     Ok(Json(detail))
 }

@@ -191,3 +191,83 @@ async fn service_created_audit_carries_no_credential_values() {
     }
     assert!(detail["bound_credential_slots"].is_array());
 }
+
+/// A create made under `X-Overslash-As` is attributed to the impersonated
+/// identity and records the impersonator, like every route-scoped audit row.
+#[tokio::test]
+async fn impersonated_service_create_records_the_impersonator() {
+    let pool = common::test_pool().await;
+    let (addr, client) = common::start_api(pool).await;
+    let base = format!("http://{addr}");
+
+    let org: Value = client
+        .post(format!("{base}/v1/orgs"))
+        .json(
+            &json!({"name": "ImpAuditOrg", "slug": format!("imp-audit-{}", uuid::Uuid::new_v4())}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let org_id = org["id"].as_str().unwrap().to_string();
+    let admin_key = org["api_key"].as_str().unwrap().to_string();
+    let service_account_id = org["identity_id"].as_str().unwrap().to_string();
+
+    let target: Value = client
+        .post(format!("{base}/v1/identities"))
+        .header("Authorization", format!("Bearer {admin_key}"))
+        .json(&json!({"name": "target-user", "kind": "user"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let target_id = target["id"].as_str().unwrap().to_string();
+
+    let imp_key: Value = client
+        .post(format!("{base}/v1/api-keys"))
+        .header("Authorization", format!("Bearer {admin_key}"))
+        .json(&json!({
+            "org_id": org_id,
+            "identity_id": service_account_id,
+            "name": "imp-key",
+            "scopes": ["impersonate"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let imp_key = imp_key["key"]
+        .as_str()
+        .expect("impersonation key")
+        .to_string();
+
+    seed_template(&base, &client, &admin_key, "imp-svc").await;
+    let resp = client
+        .post(format!("{base}/v1/services"))
+        .header("Authorization", format!("Bearer {imp_key}"))
+        .header("X-Overslash-As", &target_id)
+        .json(&json!({ "template_key": "imp-svc" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "impersonated create");
+    let created: Value = resp.json().await.unwrap();
+    let svc_id = created["id"].as_str().expect("service id").to_string();
+
+    let rows = audit_rows(&base, &client, &admin_key, "service.created").await;
+    let row = row_for(&rows, &svc_id);
+    assert_eq!(
+        row["identity_id"], target_id,
+        "actor is the impersonated identity"
+    );
+    assert_eq!(
+        row["impersonated_by_identity_id"], service_account_id,
+        "the impersonator is recorded"
+    );
+}

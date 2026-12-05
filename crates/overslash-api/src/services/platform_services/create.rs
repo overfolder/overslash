@@ -29,7 +29,7 @@ pub async fn kernel_create_service(
             "the 'http' service is system-managed; instances cannot be created".into(),
         ));
     }
-    let scope = OrgScope::new(ctx.org_id, ctx.db.clone());
+    let scope = ctx.audit_scope();
     let auth_identity = ctx.identity_id.ok_or_else(|| {
         AppError::BadRequest("creating a service requires an identity-bound API key".into())
     })?;
@@ -420,7 +420,7 @@ pub async fn kernel_create_service(
                     "auto_approve_level": &grant_row.auto_approve_level,
                 }),
                 description: None,
-                ip_address: None,
+                ip_address: ctx.client_ip.as_deref(),
             })
             .await;
     }
@@ -448,7 +448,7 @@ pub async fn kernel_create_service(
                 "group_ids": group_grants.iter().map(|g| g.group_id).collect::<Vec<_>>(),
             }),
             description: None,
-            ip_address: None,
+            ip_address: ctx.client_ip.as_deref(),
         })
         .await;
 
@@ -555,6 +555,8 @@ pub async fn kernel_create_service(
             registry: ctx.registry.clone(),
             config: ctx.config.clone(),
             http_client: ctx.http_client.clone(),
+            impersonated_by: ctx.impersonated_by,
+            client_ip: ctx.client_ip.clone(),
         };
         let connect_input = crate::services::platform_connections::CreateConnectionInput {
             service: None,

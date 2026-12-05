@@ -369,7 +369,7 @@ pub async fn kernel_update_service(
     id: Uuid,
     input: UpdateServiceInput,
 ) -> Result<ServiceInstanceDetail, AppError> {
-    let scope = OrgScope::new(ctx.org_id, ctx.db.clone());
+    let scope = ctx.audit_scope();
     let auth_identity = ctx.identity_id.ok_or_else(|| {
         AppError::BadRequest("updating a service requires an identity-bound API key".into())
     })?;
@@ -655,6 +655,8 @@ pub async fn kernel_update_service(
                     registry: ctx.registry.clone(),
                     config: ctx.config.clone(),
                     http_client: ctx.http_client.clone(),
+                    impersonated_by: ctx.impersonated_by,
+                    client_ip: ctx.client_ip.clone(),
                 };
                 let connect_input = crate::services::platform_connections::CreateConnectionInput {
                     service: None,
@@ -757,7 +759,7 @@ pub async fn kernel_update_service(
                 "previous_status": &existing.status,
             }),
             description: None,
-            ip_address: None,
+            ip_address: ctx.client_ip.as_deref(),
         })
         .await;
 
