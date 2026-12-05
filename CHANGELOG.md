@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.1](https://github.com/overfolder/overslash/compare/v0.30.0...v0.30.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **audit:** record service create/update/delete and MCP client lifecycle ([#924](https://github.com/overfolder/overslash/issues/924)) ([eba6e34](https://github.com/overfolder/overslash/commit/eba6e34bcda7e0d9b28457d3034a0ae7efb82def))
+
 ## [0.30.0](https://github.com/overfolder/overslash/compare/v0.29.0...v0.30.0) (2026-12-04)
 
 
