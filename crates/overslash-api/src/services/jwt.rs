@@ -54,7 +54,7 @@ pub enum JwtError {
 
 /// Mint a JWT signed with HMAC-SHA256.
 pub fn mint(secret: &[u8], claims: &Claims) -> Result<String, JwtError> {
-    let key = EncodingKey::from_secret(secret);
+    let key = EncodingKey::from_secret(secret)?;
     let token = jsonwebtoken::encode(&Header::new(Algorithm::HS256), claims, &key)?;
     Ok(token)
 }
@@ -69,7 +69,7 @@ pub fn mint(secret: &[u8], claims: &Claims) -> Result<String, JwtError> {
 /// rolling deployment. `AUD_MCP` tokens are always newly minted and
 /// must carry `aud`.
 pub fn verify(secret: &[u8], token: &str, expected_aud: &str) -> Result<Claims, JwtError> {
-    let key = DecodingKey::from_secret(secret);
+    let key = DecodingKey::from_secret(secret)?;
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_required_spec_claims(&["exp", "sub", "aud"]);
     validation.set_audience(&[expected_aud]);
@@ -142,7 +142,7 @@ pub fn mint_secret_request(
     secret: &[u8],
     claims: &SecretRequestClaims,
 ) -> Result<String, JwtError> {
-    let key = EncodingKey::from_secret(secret);
+    let key = EncodingKey::from_secret(secret)?;
     Ok(jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         claims,
@@ -160,7 +160,7 @@ pub fn signing_key_bytes(key: &str) -> Vec<u8> {
 }
 
 pub fn verify_secret_request(secret: &[u8], token: &str) -> Result<SecretRequestClaims, JwtError> {
-    let key = DecodingKey::from_secret(secret);
+    let key = DecodingKey::from_secret(secret)?;
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_required_spec_claims(&["exp"]);
     validation.validate_aud = false;
@@ -220,7 +220,7 @@ pub fn mint_mcp_request_state(
     secret: &[u8],
     claims: &McpRequestStateClaims,
 ) -> Result<String, JwtError> {
-    let key = EncodingKey::from_secret(secret);
+    let key = EncodingKey::from_secret(secret)?;
     Ok(jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         claims,
@@ -232,7 +232,7 @@ pub fn verify_mcp_request_state(
     secret: &[u8],
     token: &str,
 ) -> Result<McpRequestStateClaims, JwtError> {
-    let key = DecodingKey::from_secret(secret);
+    let key = DecodingKey::from_secret(secret)?;
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_required_spec_claims(&["exp"]);
     validation.validate_aud = false;
@@ -257,7 +257,7 @@ pub fn verify_mcp_request_state_stale(
     secret: &[u8],
     token: &str,
 ) -> Result<McpRequestStateClaims, JwtError> {
-    let key = DecodingKey::from_secret(secret);
+    let key = DecodingKey::from_secret(secret)?;
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_required_spec_claims(&["exp"]);
     validation.validate_aud = false;
