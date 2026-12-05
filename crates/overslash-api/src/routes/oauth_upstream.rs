@@ -663,11 +663,15 @@ async fn callback(
     .await?;
     mcp_upstream_connection::mark_ready(state.db(&ext), connection.id).await?;
     // The org-side twin of `connection.created` for upstream MCP servers: an
-    // identity now holds a credential for a third-party resource.
+    // identity now holds a credential for a third-party resource. The actor is
+    // the session that completed the callback — the flow's identity or one of
+    // its ancestors (`session_authorized_for_flow`); the identity that now
+    // holds the credential is the target, in `detail`. Same split as the
+    // OAuth connection callback's actor vs. connection holder.
     let _ = OrgScope::new(connection.org_id, state.db_pool(&ext))
         .log_audit(AuditEntry {
             org_id: connection.org_id,
-            identity_id: Some(flow.identity_id),
+            identity_id: Some(session.identity_id),
             action: "mcp_upstream_connection.connected",
             resource_type: Some("mcp_upstream_connection"),
             resource_id: Some(connection.id),
