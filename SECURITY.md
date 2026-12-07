@@ -9,6 +9,16 @@ The same contact details are published in machine-readable form at
 [`https://app.overslash.com/.well-known/security.txt`](https://app.overslash.com/.well-known/security.txt)
 (RFC 9116).
 
+## Not a security issue?
+
+Ordinary bugs, reliability problems (errors, timeouts, an action that fails or behaves
+unexpectedly) and feature requests belong in
+[GitHub issues](https://github.com/overfolder/overslash/issues), where they get triaged
+and tracked in the open. Please use security@overslash.com only for vulnerabilities: it
+goes to a small group and is not where other bugs get fixed fastest. If you are unsure
+whether something is a vulnerability, err on the side of email and we will tell you if it
+can move to a public issue.
+
 ## Reporting a vulnerability
 
 Email **[security@overslash.com](mailto:security@overslash.com)**.

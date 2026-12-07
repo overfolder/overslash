@@ -348,6 +348,14 @@ TODO.md          Active work
 
 For deeper navigation, see [CLAUDE.md](CLAUDE.md).
 
+## Reporting issues
+
+- **Bugs, reliability problems and feature requests:** open a
+  [GitHub issue](https://github.com/overfolder/overslash/issues/new/choose).
+- **Security vulnerabilities:** do **not** open a public issue. Email
+  [security@overslash.com](mailto:security@overslash.com); see
+  [SECURITY.md](SECURITY.md) for scope and what to expect.
+
 ## Licensing
 
 Overslash is **source-available**, not strictly open-source.
