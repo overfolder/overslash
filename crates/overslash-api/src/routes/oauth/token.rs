@@ -88,9 +88,17 @@ async fn exchange_authorization_code(
         }
     };
 
-    let record = match state.auth_code_store(ext).take(&code) {
-        Some(r) => r,
-        None => {
+    let record = match state.auth_code_store(ext).take(&code).await {
+        Ok(Some(r)) => r,
+        Err(e) => {
+            tracing::error!("authorization code lookup failed: {e}");
+            return oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "failed to look up authorization code",
+            );
+        }
+        Ok(None) => {
             return oauth_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_grant",

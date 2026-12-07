@@ -167,6 +167,7 @@ pub(super) async fn consent_context(
     let pending = state
         .pending_authorize_store(&ext)
         .get(&request_id)
+        .await?
         .ok_or_else(|| AppError::NotFound("authorization request expired".into()))?;
 
     // The session that landed on /oauth/authorize must be the one finishing
@@ -357,6 +358,7 @@ pub(super) async fn consent_switch_org(
     let pending = state
         .pending_authorize_store(&ext)
         .get(&request_id)
+        .await?
         .ok_or_else(|| AppError::NotFound("authorization request expired".into()))?;
 
     // Same human as started the flow — we're changing the org, not the user.
@@ -407,19 +409,21 @@ pub(super) async fn consent_switch_org(
         .email
         .clone()
         .unwrap_or_else(|| pending.email.clone());
-    state.pending_authorize_store(&ext).insert(
-        new_request_id.clone(),
-        oauth_as::PendingAuthorize {
-            client_id: pending.client_id.clone(),
-            redirect_uri: pending.redirect_uri.clone(),
-            code_challenge: pending.code_challenge.clone(),
-            state_param: pending.state_param.clone(),
-            user_identity_id: target_identity.id,
-            org_id: target_org.id,
-            email: claim_email.clone(),
-            issued_at: Instant::now(),
-        },
-    );
+    state
+        .pending_authorize_store(&ext)
+        .insert(
+            new_request_id.clone(),
+            oauth_as::PendingAuthorize {
+                client_id: pending.client_id.clone(),
+                redirect_uri: pending.redirect_uri.clone(),
+                code_challenge: pending.code_challenge.clone(),
+                state_param: pending.state_param.clone(),
+                user_identity_id: target_identity.id,
+                org_id: target_org.id,
+                email: claim_email.clone(),
+            },
+        )
+        .await?;
 
     // Re-scope the session to the target org (mirrors `switch_org`).
     let new_token = crate::services::user_sessions::rescope(
@@ -494,6 +498,7 @@ pub(super) async fn consent_finish(
     let pending = state
         .pending_authorize_store(&ext)
         .take(&request_id)
+        .await?
         .ok_or_else(|| AppError::BadRequest("authorization request expired".into()))?;
 
     if pending.user_identity_id != session_claims.sub {
@@ -754,18 +759,20 @@ pub(super) async fn consent_finish(
     };
 
     let code = oauth_as::generate_auth_code();
-    state.auth_code_store(&ext).insert(
-        code.clone(),
-        oauth_as::AuthCodeRecord {
-            client_id: pending.client_id.clone(),
-            identity_id: agent_identity_id,
-            org_id: pending.org_id,
-            email,
-            redirect_uri: pending.redirect_uri.clone(),
-            code_challenge: pending.code_challenge.clone(),
-            issued_at: Instant::now(),
-        },
-    );
+    state
+        .auth_code_store(&ext)
+        .insert(
+            code.clone(),
+            oauth_as::AuthCodeRecord {
+                client_id: pending.client_id.clone(),
+                identity_id: agent_identity_id,
+                org_id: pending.org_id,
+                email,
+                redirect_uri: pending.redirect_uri.clone(),
+                code_challenge: pending.code_challenge.clone(),
+            },
+        )
+        .await?;
     let mut redirect = format!(
         "{}?code={}",
         pending.redirect_uri,

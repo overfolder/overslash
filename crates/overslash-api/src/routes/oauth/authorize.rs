@@ -162,28 +162,40 @@ pub(super) async fn authorize(
             &params.redirect_uri,
             &params.code_challenge,
             params.state.as_deref(),
-        );
+        )
+        .await;
     }
     // Binding points at an archived / missing / wrong-kind agent —
     // stale row. Fall through to consent so the user re-enrolls.
 
     // No binding (or stale): park the authorize request and redirect to the
-    // consent screen. The `request_id` lives only in memory (60s TTL) so a
-    // consent submission against a stale or forged id fails closed.
+    // consent screen. The `request_id` lives in the shared pending store
+    // (`CONSENT_TTL`) so a consent submission against a stale or forged id
+    // fails closed, whichever replica it lands on.
     let request_id = oauth_as::generate_auth_code();
-    state.pending_authorize_store(&ext).insert(
-        request_id.clone(),
-        oauth_as::PendingAuthorize {
-            client_id: client.client_id.clone(),
-            redirect_uri: params.redirect_uri.clone(),
-            code_challenge: params.code_challenge.clone(),
-            state_param: params.state.clone(),
-            user_identity_id: session_claims.sub,
-            org_id: resolved_org,
-            email: session_claims.email.clone(),
-            issued_at: Instant::now(),
-        },
-    );
+    if let Err(e) = state
+        .pending_authorize_store(&ext)
+        .insert(
+            request_id.clone(),
+            oauth_as::PendingAuthorize {
+                client_id: client.client_id.clone(),
+                redirect_uri: params.redirect_uri.clone(),
+                code_challenge: params.code_challenge.clone(),
+                state_param: params.state.clone(),
+                user_identity_id: session_claims.sub,
+                org_id: resolved_org,
+                email: session_claims.email.clone(),
+            },
+        )
+        .await
+    {
+        tracing::error!("failed to park authorize request: {e}");
+        return oauth_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "failed to store authorization request",
+        );
+    }
     Redirect::to(&state.config.dashboard_url_for(&format!(
         "/oauth/consent?request_id={}",
         urlencoding::encode(&request_id)
@@ -279,7 +291,7 @@ fn bounce_target(state: &AppState, ctx: &RequestOrgContext, path: &str) -> Strin
 /// `consent_finish` (newly-enrolled agent) so there's a single canonical
 /// code-issuance site.
 #[allow(clippy::too_many_arguments)]
-fn issue_authorization_code(
+async fn issue_authorization_code(
     state: &AppState,
     ext: &axum::http::Extensions,
     client_id: &str,
@@ -291,18 +303,28 @@ fn issue_authorization_code(
     state_param: Option<&str>,
 ) -> Response {
     let code = oauth_as::generate_auth_code();
-    state.auth_code_store(ext).insert(
-        code.clone(),
-        oauth_as::AuthCodeRecord {
-            client_id: client_id.to_string(),
-            identity_id,
-            org_id,
-            email: email.to_string(),
-            redirect_uri: redirect_uri.to_string(),
-            code_challenge: code_challenge.to_string(),
-            issued_at: Instant::now(),
-        },
-    );
+    if let Err(e) = state
+        .auth_code_store(ext)
+        .insert(
+            code.clone(),
+            oauth_as::AuthCodeRecord {
+                client_id: client_id.to_string(),
+                identity_id,
+                org_id,
+                email: email.to_string(),
+                redirect_uri: redirect_uri.to_string(),
+                code_challenge: code_challenge.to_string(),
+            },
+        )
+        .await
+    {
+        tracing::error!("failed to store authorization code: {e}");
+        return oauth_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "failed to issue authorization code",
+        );
+    }
     let mut redirect = format!("{}?code={}", redirect_uri, urlencoding::encode(&code));
     if let Some(s) = state_param {
         redirect.push_str(&format!("&state={}", urlencoding::encode(s)));
