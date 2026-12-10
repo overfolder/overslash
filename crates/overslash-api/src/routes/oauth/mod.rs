@@ -13,8 +13,6 @@
 //! - `POST /oauth/revoke` — RFC 7009. Revokes a refresh token. Access
 //!   tokens are JWT-based (stateless) so revocation there is best-effort.
 
-use std::time::Instant;
-
 use axum::{
     Form, Json, Router,
     extract::{Extension, Path, Query, State},

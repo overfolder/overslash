@@ -30,12 +30,13 @@ pub struct AppState {
     /// whether to bypass for `free_unlimited` orgs without hitting Postgres
     /// on every request. See `services::billing_tier`.
     pub free_unlimited_cache: Arc<services::billing_tier::FreeUnlimitedCache>,
-    /// In-memory store for one-shot OAuth 2.1 authorization codes (60s TTL).
-    /// Process-local for v1; promoted to Redis once horizontal replication
-    /// is on the roadmap (tracked in `TECH_DEBT.md`).
+    /// Store for one-shot OAuth 2.1 authorization codes (60s TTL). Valkey when
+    /// `REDIS_URL` is set, so a code minted on one replica redeems on another;
+    /// process-local otherwise.
     pub auth_code_store: services::oauth_as::AuthCodeStore,
-    /// In-memory store for `/oauth/authorize` requests paused at the consent
-    /// step, keyed by a single-use `request_id`. Same 60s TTL as auth codes.
+    /// Store for `/oauth/authorize` requests paused at the consent step, keyed
+    /// by a single-use `request_id` (`CONSENT_TTL`). Same backend choice as
+    /// `auth_code_store`.
     pub pending_authorize_store: services::oauth_as::PendingAuthorizeStore,
     /// Embedding backend for `/v1/search`. Holds [`DisabledEmbedder`] when
     /// `OVERSLASH_EMBEDDINGS=off` or when the pgvector preflight fails;

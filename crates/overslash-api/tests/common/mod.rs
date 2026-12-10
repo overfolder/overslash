@@ -878,6 +878,22 @@ pub fn has_metric_series(metrics_text: &str, name: &str, labels: &[(&str, &str)]
 
 /// Start API with dev auth enabled. Returns (base_url, client).
 pub async fn start_api_with_dev_auth(pool: PgPool) -> (String, Client) {
+    start_api_with_dev_auth_and_oauth_stores(
+        pool,
+        overslash_api::services::oauth_as::AuthCodeStore::new(),
+        overslash_api::services::oauth_as::PendingAuthorizeStore::new(),
+    )
+    .await
+}
+
+/// [`start_api_with_dev_auth`] with caller-supplied OAuth AS stores. Two calls
+/// handed stores on one Valkey behave like two replicas behind a load
+/// balancer: shared Postgres, shared signing key, shared in-flight OAuth state.
+pub async fn start_api_with_dev_auth_and_oauth_stores(
+    pool: PgPool,
+    auth_code_store: overslash_api::services::oauth_as::AuthCodeStore,
+    pending_authorize_store: overslash_api::services::oauth_as::PendingAuthorizeStore,
+) -> (String, Client) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let config = overslash_api::config::Config {
@@ -984,8 +1000,8 @@ pub async fn start_api_with_dev_auth(pool: PgPool) -> (String, Client) {
                 std::time::Duration::from_secs(30),
             ),
         ),
-        auth_code_store: overslash_api::services::oauth_as::AuthCodeStore::new(),
-        pending_authorize_store: overslash_api::services::oauth_as::PendingAuthorizeStore::new(),
+        auth_code_store,
+        pending_authorize_store,
         embedder: std::sync::Arc::new(overslash_core::embeddings::DisabledEmbedder),
         embeddings_available: false,
         platform_registry: std::sync::Arc::new(
