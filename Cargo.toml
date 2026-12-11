@@ -45,8 +45,8 @@ url = "2"
 # Already in the tree transitively via hyper; named here so the guard can use it.
 ipnet = "2"
 subtle = "2"
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 regex = "1"
 async-trait = "0.1"
 
