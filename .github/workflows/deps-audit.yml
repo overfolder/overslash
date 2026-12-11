@@ -23,13 +23,15 @@
 # how they gate a ci.yml call:
 #
 #   * `enforce` (the default, and what schedule / dispatch always get) — a
-#     finding fails the run. ci.yml passes this for PRs into `master`, pushes
-#     to `master` and merge-queue runs onto it, so no release ships a known
-#     advisory without a fix or a justified exception.
+#     finding fails the run. ci.yml passes this for release PRs into
+#     `master` (head `dev` or `release-please--*`), pushes to `master` and
+#     merge-queue runs onto it, so no release ships a known advisory without
+#     a fix or a justified exception.
 #   * `report` — the job still runs and still shows red in the PR's check
 #     list, but `continue-on-error` keeps it out of the run's result, so
 #     `ci-ok` is not failed by it. ci.yml passes this for everything aimed at
-#     `dev`. Without it, one advisory published overnight against a crate
+#     `dev`, and for PRs into `master` from any other branch (hotfixes must
+#     not wait on an advisory they did not introduce). Without it, one advisory published overnight against a crate
 #     every Dependabot PR touches (Cargo.lock) blocked every Dependabot PR,
 #     including the one that might carry the fix.
 #
