@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.30.2](https://github.com/overfolder/overslash/compare/v0.30.1...v0.30.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** bump rustls to 0.23.49, allow its ClientConfig::builder deprecation in the PQ test ([#938](https://github.com/overfolder/overslash/issues/938)) ([2f7bf45](https://github.com/overfolder/overslash/commit/2f7bf45cd357170a5653139077fef6be46ba8ad9))
+* **deps:** bump serde_json to 1.0.157, move serde off yanked 1.0.229 ([#935](https://github.com/overfolder/overslash/issues/935)) ([5a74b19](https://github.com/overfolder/overslash/commit/5a74b19ffdc6ef32aefacdee29bd38bf729635b5))
+* **oauth:** share MCP OAuth AS consent + code stores across replicas via Valkey ([#929](https://github.com/overfolder/overslash/issues/929)) ([d89174f](https://github.com/overfolder/overslash/commit/d89174f93b7ac56d099f677c956011a812aa1329)), closes [#927](https://github.com/overfolder/overslash/issues/927)
+
 ## [0.30.1](https://github.com/overfolder/overslash/compare/v0.30.0...v0.30.1) (2026-12-05)
 
 
