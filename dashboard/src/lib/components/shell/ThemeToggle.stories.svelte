@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import ThemeToggle from './ThemeToggle.svelte';
 
 	// ThemeToggle flips the app's own `theme` store (persisted to localStorage).

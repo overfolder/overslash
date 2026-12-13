@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import NavItem from './NavItem.svelte';
 
 	// NavItem reads `page.url.pathname` (from `$app/state`) to decide the active

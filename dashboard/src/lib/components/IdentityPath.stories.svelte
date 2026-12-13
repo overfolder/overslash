@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import IdentityPath from './IdentityPath.svelte';
 
 	// SPIFFE-style path: spiffe://<org>/<kind>/<name>/<kind>/<name>/...

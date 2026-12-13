@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import type { Identity } from '#lib/types.ts';
 	import OwnerCell from './OwnerCell.svelte';
 

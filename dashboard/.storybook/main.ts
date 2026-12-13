@@ -10,7 +10,7 @@ import type { StorybookConfig } from '@storybook/sveltekit';
 // fine without it.
 const config: StorybookConfig = {
 	stories: ['../src/**/*.stories.@(svelte|ts)'],
-	addons: ['@storybook/addon-svelte-csf', '@storybook/addon-docs'],
+	addons: ['@storybook/addon-docs'],
 	framework: {
 		name: '@storybook/sveltekit',
 		options: {}
