@@ -226,7 +226,7 @@ jobs:
       - uses: ./.github/actions/seed-ort-cache
       # Pin sqlx-cli to 0.9 so the CLI's offline-cache format matches the
       # workspace sqlx 0.9 (the .sqlx/ files it verifies).
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           tool: sqlx-cli@0.9
 
@@ -362,7 +362,7 @@ jobs:
       # artifacts stay valid). Linking ~99 instrumented test binaries is
       # the bulk of a warm-cache "compile" phase; mold cuts it sharply.
       - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           tool: cargo-llvm-cov,cargo-nextest
 
@@ -484,7 +484,7 @@ jobs:
         working-directory: dashboard
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -508,7 +508,7 @@ jobs:
         working-directory: sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -583,10 +583,10 @@ jobs:
       # its cache from a release asset so cold-cache builds don't touch it.
       - uses: ./.github/actions/seed-ort-cache
       - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           tool: sqlx-cli@0.9
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -623,6 +623,16 @@ jobs:
   # Here it gates only changes that can alter the dependency set or the
   # scanner config — see that file for why an unrelated PR is not blocked by
   # a fresh advisory. No toolchain, no build: well under a minute.
+  #
+  # Advisory findings enforce only on releases: PRs into `master` from `dev`
+  # or a release-please branch, pushes to master, and merge-queue runs onto
+  # it. Everything else runs in `report` mode — PRs into `dev` (every
+  # Dependabot PR) and PRs into `master` from any other branch, so an urgent
+  # hotfix is never held up by an advisory it did not introduce. In `report`
+  # mode the failing job stays red in the check list but does not fail this
+  # job, so `ci-ok` passes. bans/licenses/sources, security.txt, image exceptions
+  # and the subdomain inventory enforce everywhere. The daily schedule always
+  # enforces and files the triage issue. Policy: deps-audit.yml's header.
   deps-audit:
     name: Dependency audit
     needs: changes
@@ -630,6 +640,12 @@ jobs:
     uses: ./.github/workflows/deps-audit.yml
     with:
       subdomains-live: ${{ needs.changes.outputs.subdomains == 'true' }}
+      advisories: >-
+        ${{ ((github.event_name == 'pull_request' && github.base_ref == 'master'
+        && (github.head_ref == 'dev' || startsWith(github.head_ref, 'release-please--')))
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/master'))
+        && 'enforce' || 'report' }}
 
   # Static checks for the files no other job reads: actionlint over every
   # workflow (expression typos, unknown `needs`, bad action inputs — the

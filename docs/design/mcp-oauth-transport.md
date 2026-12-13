@@ -103,7 +103,7 @@ POST /oauth/consent/finish
  303 <client's redirect_uri>?code=…        ← standard OAuth callback
 ```
 
-The paused authorize request is held in-memory on `AppState::pending_authorize_store` with a 60-second TTL, keyed by a single-use `request_id`. The consent POST validates:
+The paused authorize request is held on `AppState::pending_authorize_store` with a 300-second TTL (`CONSENT_TTL`), keyed by a single-use `request_id`. Both it and the auth-code store (60 s TTL) live in Valkey when `REDIS_URL` is set — so each step of the flow may land on a different replica — and in process memory otherwise (#927). The consent POST validates:
 
 1. The session cookie is still present and valid.
 2. The `request_id` exists in the store and hasn't expired.

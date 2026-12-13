@@ -194,6 +194,9 @@ pub async fn create_app(mut config: Config) -> anyhow::Result<Router> {
 
     let session_cache = services::user_sessions::cache::create_session_cache(&config).await;
 
+    let (auth_code_store, pending_authorize_store) =
+        services::oauth_as::create_stores(&config).await;
+
     let (embedder, embeddings_available) = init_embeddings(&db).await;
 
     // Parse the egress allow-list now, so "your outbound reach is wider than
@@ -226,8 +229,8 @@ pub async fn create_app(mut config: Config) -> anyhow::Result<Router> {
         rate_limiter,
         rate_limit_cache,
         free_unlimited_cache,
-        auth_code_store: services::oauth_as::AuthCodeStore::new(),
-        pending_authorize_store: services::oauth_as::PendingAuthorizeStore::new(),
+        auth_code_store,
+        pending_authorize_store,
         embedder,
         embeddings_available,
         platform_registry: std::sync::Arc::new(services::platform_registry::build_registry()),

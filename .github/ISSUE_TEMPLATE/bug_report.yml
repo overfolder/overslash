@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in Overslash is broken, unreliable or behaves unexpectedly.
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. If this could be a **security vulnerability**
+        (cross-tenant access, secret disclosure, approval or permission bypass, SSRF, OAuth flaws, ...),
+        please stop here and follow our [security policy](https://github.com/overfolder/overslash/security/policy)
+        instead: public issues are visible to everyone the moment they are filed.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Describe the actual behaviour and the behaviour you expected instead.
+      placeholder: |
+        Happened: calling the action returns 502 after ~30s.
+        Expected: the action returns the upstream response.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The minimal steps that trigger the problem. Include requests and responses where you have them, with secrets and tokens removed.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of Overslash is affected?
+      multiple: true
+      options:
+        - API
+        - MCP
+        - Dashboard
+        - Self-hosted binary
+        - SDK
+        - Service template
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`hosted` if you use app.overslash.com, otherwise the `overslash` binary or `@overslash/sdk` version."
+      placeholder: hosted / v0.30.1
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Log output or error messages. Remove secrets, tokens and personal data before pasting. This is rendered as code, so no backticks are needed.
+      render: shell
+  - type: checkboxes
+    id: not-security
+    attributes:
+      label: Not a security vulnerability
+      options:
+        - label: I confirm this is not a security vulnerability. Vulnerabilities go to security@overslash.com, not public issues.
+          required: true
