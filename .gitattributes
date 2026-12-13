@@ -1,0 +1,6 @@
+# SQL is hashed byte-for-byte: `sqlx::query_file*!` looks up the offline cache
+# (.sqlx/) by sha256 of the file, and `sqlx::migrate!` checksums migrations.
+# A CRLF checkout (the Windows release runner's default) changes those bytes,
+# so the x86_64-pc-windows-msvc build failed with "no cached data for this
+# query". Pin LF everywhere.
+*.sql text eol=lf
