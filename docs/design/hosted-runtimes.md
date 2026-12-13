@@ -122,8 +122,8 @@ commits to:
   `url: ${WHATSAPP_MCP_URL?}` and `telegram.yaml` sets
   `url: ${TELEGRAM_MCP_URL?}`. The `?` form (D44) means that leaving the
   variable unset reproduces today's "bring your own URL" template exactly.
-- **Terraform.** A generic Cloud Run gateway module is instantiated per hosted
-  runtime (`enable_whatsapp_gateway`, `enable_telegram_gateway`), with digest
+- **Terraform.** A generic Cloud Run gateway module is instantiated per entry
+  of the `hosted_mcp_gateways` map (keys `whatsapp`, `telegram`), with digest
   pins, a Terraform-generated key in Secret Manager, a domain mapping, and the
   matching `OVERSLASH_PLATFORM_GATEWAY_<ID>_*` and
   `OVERSLASH_TEMPLATE_VAR_*` env vars on the API, all derived from one domain
@@ -158,10 +158,15 @@ instance secret, so it rotates, versions and audits the same way.
 - **Host pinning.** The platform key is only ever sent to its own host. An org
   that points its instances at a self-hosted gateway, or at an attacker's,
   receives nothing.
-- **Isolation.** Tenants are separated by the runtime's own code, the same
-  trust model as overfwd. Cloud Run's sandbox, the role-less service account
-  and the missing VPC connector keep a compromised runtime away from
-  everything else.
+- **Isolation.** Tenants are separated by the runtime's own code, as in
+  overfwd, but the stakes differ: overfwd holds nothing at rest, while a
+  hosted runtime holds every tenant's linked-device keys and message cache.
+  A compromised runtime or its session store exposes every paired session,
+  not just the requests in flight. Cloud Run's sandbox, the role-less service
+  account and the missing VPC connector keep a compromised runtime away from
+  everything else; the session store's DSN is a production credential.
+- **One key per gateway.** WhatsApp and Telegram each get their own gateway
+  key and platform credential, so one leaked key opens one gateway.
 - **Fairness.** Each runtime caps sessions per gateway key and per process.
   Per-org caps on hosted instances belong to the quota work in Phase 1, and
   Phase 0 relies on the runtime's own caps.

@@ -1581,11 +1581,13 @@ async fn an_unknown_media_type_is_rejected_with_the_enum_members() {
 // capability is simply unreachable with no error anywhere. So this asserts
 // both directions, not just that every exposed tool exists upstream.
 
-/// whatsapp-mcp-docker v0.7.0 `tools/list`, verified 2026-08-14 against
+/// whatsapp-mcp-docker v0.9.0 `tools/list` (HTTP transport). The v0.7.0
+/// list, verified 2026-08-14 against
 /// <https://github.com/angel-manuel/whatsapp-mcp-docker/releases/tag/v0.7.0>
 /// (`internal/tools/register.go` + `internal/mcptools/tools.go`, cross-checked
-/// against `SUPPORTED.md`).
-const CONTAINER_CATALOG_V0_7_0: &[&str] = &[
+/// against `SUPPORTED.md`), plus v0.9.0's `session_close`
+/// (`internal/sessions/close_tool.go`). 0.8.0 added no tools.
+const CONTAINER_CATALOG_V0_9_0: &[&str] = &[
     // Cache-backed reads (internal/mcptools) — no whatsmeow call.
     "get_chat",
     "get_contact_chats",
@@ -1607,6 +1609,8 @@ const CONTAINER_CATALOG_V0_7_0: &[&str] = &[
     "mark_read",
     "pairing_complete",
     "pairing_start",
+    // Session lifecycle (internal/sessions) — HTTP transport only.
+    "session_close",
     "ping",
     "resolve_jid",
     "search_contacts",
@@ -1690,17 +1694,17 @@ async fn shipped_template_matches_the_container_catalog() {
             continue;
         }
         assert!(
-            CONTAINER_CATALOG_V0_7_0.contains(name),
-            "template exposes `{name}`, which whatsapp-mcp-docker v0.7.0 does not serve — \
+            CONTAINER_CATALOG_V0_9_0.contains(name),
+            "template exposes `{name}`, which whatsapp-mcp-docker v0.9.0 does not serve — \
              re-run tools/list against the container and re-sync services/whatsapp.yaml \
-             (see the CONTAINER_CATALOG_V0_7_0 constant)"
+             (see the CONTAINER_CATALOG_V0_9_0 constant)"
         );
     }
 
     // Direction 2: nothing served is silently unexposed. This is the case
     // v0.7.0 itself was: thirteen new tools, reachable by the container and
     // by nobody through the gateway.
-    let missing: Vec<&&str> = CONTAINER_CATALOG_V0_7_0
+    let missing: Vec<&&str> = CONTAINER_CATALOG_V0_9_0
         .iter()
         .filter(|name| !exposed.contains(name) && !INTENTIONALLY_NOT_EXPOSED.contains(name))
         .collect();

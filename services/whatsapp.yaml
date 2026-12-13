@@ -44,11 +44,18 @@ x-overslash-mcp:
   #   on first sight, and `whatsapp_gateway_key` rides in X-Gateway-Key, filled
   #   from the platform (pinned to that host) unless the org stores its own.
   #
-  # • Self-hosted. Unset, `url` is null (D44's `?` form) and nothing changes
-  #   from before: the operator supplies both when creating the instance —
+  # • Self-hosted. Unset, `url` is null (D44's `?` form) and the operator
+  #   supplies both when creating the instance —
   #     url        — their own whatsapp-mcp-docker endpoint (e.g. https://host/mcp — plain http is refused)
-  #     secret_name — vault key that holds the container's AUTH_TOKEN bearer token
-  #   No gateway key is stored, so no X-Gateway-Key is sent (`optional`).
+  #     secret_name — vault key holding the session token. On ≥ 0.9 any
+  #                   32+ character URL-safe string works: the container
+  #                   opens the session on first use. On 0.8 it is the token
+  #                   `POST /sessions` returned.
+  #   0.9 refuses every request without its GATEWAY_KEY: store it as
+  #   `whatsapp_gateway_key` (personal or org vault) and it rides in
+  #   X-Gateway-Key. The platform key never goes to a self-hosted URL — it is
+  #   pinned to the hosted gateway's host. With no key stored the header is
+  #   left out (`optional`), which only a 0.8 container accepts.
   url: ${WHATSAPP_MCP_URL?}
   auth:
     kind: bearer
@@ -101,6 +108,26 @@ x-overslash-mcp:
             default: 60
             description: "Max seconds to wait. 0 = return the latest cached event without blocking."
         required: []
+
+    # ── session lifecycle (whatsapp-mcp-docker ≥ 0.9, HTTP transport) ──
+    # Ends this instance's session on the gateway: unlinks the phone and
+    # deletes the session's data. The token stays in the vault, so the next
+    # call implicitly opens a fresh, unpaired session under it — closing is
+    # "forget this phone", not "delete the instance".
+    - name: session_close
+      risk: delete
+      description: "Close this WhatsApp session: unlink the paired phone and delete its cached chats, messages and media"
+      disclose:
+        - label: Effect
+          filter: 'if .arguments.confirm == true then "Unlinks the paired phone and deletes every cached chat, message and media file; pairing is needed again" else empty end'
+      input_schema:
+        type: object
+        properties:
+          confirm:
+            type: boolean
+            const: true
+            description: "Must be true. The session's linked device and all cached data are deleted; the next call starts a new, unpaired session that needs pairing again."
+        required: [confirm]
 
     # ── messaging ──
     - name: send_message
