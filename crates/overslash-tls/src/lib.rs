@@ -128,7 +128,12 @@ mod tests {
         assert_eq!(first.kx_groups[0].name(), PREFERRED_KX_GROUP);
     }
 
+    // `ClientConfig::builder()` is deprecated since rustls 0.23.49, but it is
+    // exactly the path under test: it reads the process-default provider, as
+    // any dependency that never names a provider does. Switching to
+    // `builder_with_provider` would make this assertion tautological.
     #[test]
+    #[allow(deprecated)]
     fn a_default_client_config_is_post_quantum_first() {
         install_default_provider();
         let config = rustls::ClientConfig::builder()
