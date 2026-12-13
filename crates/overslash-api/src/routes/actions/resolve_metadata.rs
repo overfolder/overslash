@@ -90,6 +90,11 @@ pub(crate) async fn resolve_action_metadata(
                 }),
             }),
             risk: None,
+            // The verb shape names no action, so no per-action mark can
+            // apply. A service marked sensitive as a whole still is, or a raw
+            // `GET` would walk around the gate its named actions keep.
+            // Lockstep with the verb shape in `resolve_request`.
+            sensitive: svc.default_sensitive,
             raw_method,
             raw_url,
             needs_gate: !req.secrets.is_empty() || auth_injected_estimate,
@@ -197,6 +202,7 @@ pub(super) fn action_metadata(
             http_verb: None,
         }),
         risk: Some(action.risk),
+        sensitive: action.sensitive,
         raw_method: String::new(),
         raw_url: String::new(),
         needs_gate: !req.secrets.is_empty() || auth_injected_estimate,

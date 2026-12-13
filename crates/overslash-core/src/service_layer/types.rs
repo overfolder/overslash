@@ -92,6 +92,13 @@ pub struct ActionPatch {
     /// slower *or* faster than the shipped default should be able to say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    /// Mark the action sensitive (`x-overslash-sensitive`). **Add-only**: a
+    /// bool rather than an `Option` because there is nothing to say but
+    /// "yes" — `false` means "no opinion", so a layer can never clear what
+    /// the base declared. Sensitivity only ever adds a human, which is what
+    /// keeps it inside the restrictive half of a delta.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sensitive: bool,
 }
 
 /// The expansive half of a delta: new actions + hosts. No auth, no rebinding.

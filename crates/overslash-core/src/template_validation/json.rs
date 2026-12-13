@@ -101,6 +101,7 @@ pub fn parse_template_parts(
         // value lives in the stored OpenAPI doc and is honored wherever that
         // doc is compiled.
         default_additional_properties: false,
+        default_sensitive: false,
         runtime: Runtime::Http,
         mcp: None,
         instance_defaults: None,

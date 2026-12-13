@@ -123,6 +123,11 @@ struct SearchResult {
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     risk: Option<DeclaredRisk>,
+    /// `true` when the action is marked `x-overslash-sensitive`, so an agent
+    /// knows before calling that it will likely come back `pending_approval`
+    /// even where reads normally run unattended. Omitted otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sensitive: bool,
     tier: String,
     auth: AuthStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -371,6 +376,7 @@ async fn search(
                 action: None,
                 description: None,
                 risk: None,
+                sensitive: false,
                 tier: t.tier.into(),
                 auth: build_auth_status(
                     &t.def,
@@ -496,6 +502,7 @@ async fn search(
             action: Some(action_key.to_string()),
             description: Some(action.description.clone()),
             risk: Some(action.risk),
+            sensitive: action.sensitive,
             tier: t.tier.into(),
             auth: auth_status.clone(),
             score: Some(score),

@@ -561,6 +561,7 @@ fn platform_namespace_action_allowed() {
     let mut d = ServiceDefinition {
         declared_auth_modes: Vec::new(),
         default_additional_properties: false,
+        default_sensitive: false,
         default_timeout_ms: None,
         secrets: Vec::new(),
         config: Vec::new(),
@@ -585,6 +586,7 @@ fn platform_namespace_action_allowed() {
             subactions: None,
             subaction_of: None,
             additional_properties: false,
+            sensitive: false,
             success: None,
             wait_mode: None,
             handoff_after_ms: None,
@@ -660,6 +662,21 @@ fn test_action_must_be_read_risk() {
     // is to change `risk` or move the marker, neither of which lives under
     // `test`, so pointing there sends them to a key that does not exist.
     assert_eq!(e.path, "actions.list.risk", "{e:?}");
+}
+
+#[test]
+fn test_action_must_not_be_sensitive() {
+    let mut d = minimal_valid();
+    let a = d.actions.get_mut("list").unwrap();
+    a.sensitive = true;
+    a.test = Some(TestSpec::default());
+    let r = run(&d);
+    let e = r
+        .errors
+        .iter()
+        .find(|e| e.code == "test_action_sensitive")
+        .expect("a sensitive probe is refused");
+    assert_eq!(e.path, "actions.list.sensitive", "{e:?}");
 }
 
 #[test]

@@ -63,6 +63,7 @@ fn http_pseudo_service() -> ServiceDefinition {
         // already short-circuits on the empty `validation_params` this path
         // ships.
         default_additional_properties: false,
+        default_sensitive: false,
         runtime: Runtime::Http,
         mcp: None,
         instance_defaults: None,

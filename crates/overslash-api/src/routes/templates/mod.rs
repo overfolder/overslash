@@ -380,6 +380,7 @@ fn actions_from_definition_inner(
                 description: a.description.clone(),
                 summary: a.summary.clone(),
                 risk: a.risk,
+                sensitive: a.sensitive,
                 mcp_tool: a.mcp_tool.clone(),
                 output_schema: a.output_schema.clone(),
                 disabled: a.disabled,

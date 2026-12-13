@@ -240,6 +240,20 @@ fn check_test(action: &ServiceAction, action_path: &str, issues: &mut Issues) {
         );
     }
 
+    // Same reason as the risk rule: a sensitive action never takes the
+    // auto-approve bypass a fresh instance's Myself grant gives reads, so the
+    // probe would come back `pending_approval` instead of a verdict. A service
+    // marked sensitive at `info` opts its probe out with `sensitive: false`.
+    if action.sensitive {
+        issues.err(
+            "test_action_sensitive",
+            "a test action must not be sensitive — the probe runs unattended as soon as a \
+             credential is provided, and a sensitive action always asks a human"
+                .to_string(),
+            format!("{action_path}.sensitive"),
+        );
+    }
+
     for name in test.params.keys() {
         if !action.params.contains_key(name) {
             issues.err(

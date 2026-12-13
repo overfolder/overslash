@@ -557,6 +557,18 @@ async fn create_user_service_with_write(
     user_key: &str,
     name: &str,
 ) -> Uuid {
+    create_user_service_with_paths(base, admin_key, user_key, name, "").await
+}
+
+/// [`create_user_service_with_write`] plus `extra_paths`: further `paths:`
+/// entries, already indented to sit under `paths:`.
+async fn create_user_service_with_paths(
+    base: &str,
+    admin_key: &str,
+    user_key: &str,
+    name: &str,
+    extra_paths: &str,
+) -> Uuid {
     let client = reqwest::Client::new();
     // The auth scheme is load-bearing: `needs_gate` is estimated from
     // "does this call inject a credential", so a template with no auth and no
@@ -588,7 +600,7 @@ paths:
       operationId: create_item
       summary: Create item
       risk: write
-"#
+{extra_paths}"#
     );
     let resp = client
         .post(format!("{base}/v1/templates"))
@@ -790,4 +802,179 @@ async fn deny_rule_beats_write_level_auto_approve() {
         status, 403,
         "a deny rule must override the auto-approve bypass (body={body})"
     );
+}
+
+// ── Sensitive actions ────────────────────────────────────────────────
+
+/// `GET /messages/{id}`, marked `x-overslash-sensitive` (via its alias).
+const SENSITIVE_PATHS: &str = "  /messages/{id}:
+    get:
+      operationId: get_message
+      summary: Read a message
+      risk: read
+      sensitive: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+";
+
+async fn call_as(base: &str, key: &str, service: &str, action: &str, params: Value) -> Value {
+    reqwest::Client::new()
+        .post(format!("{base}/v1/actions/call"))
+        .header("Authorization", format!("Bearer {key}"))
+        .json(&json!({ "service": service, "action": action, "params": params }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// A sensitive read is not freed by read-level auto-approval — the Myself
+/// default — while a plain read on the same service still is. The pending
+/// envelope, the dry-run and the approval's tags all say why.
+#[tokio::test]
+async fn sensitive_read_needs_a_human_under_read_level_auto_approve() {
+    let (base, _pool, admin_key, _user_id, user_key, _agent_id, agent_key) =
+        setup_org_with_user_and_agent().await;
+    let client = reqwest::Client::new();
+    create_user_service_with_paths(&base, &admin_key, &user_key, "inbox", SENSITIVE_PATHS).await;
+
+    // The plain read still takes the bypass.
+    let body = call_as(&base, &agent_key, "inbox", "list_items", json!({})).await;
+    assert_ne!(
+        body["status"].as_str(),
+        Some("pending_approval"),
+        "a non-sensitive read keeps the bypass (body={body})"
+    );
+
+    // The dry-run names the reason before anything is filed.
+    let validated: Value = client
+        .post(format!("{base}/v1/actions/validate"))
+        .header("Authorization", format!("Bearer {agent_key}"))
+        .json(&json!({"service": "inbox", "action": "get_message", "params": {"id": "m1"}}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        validated["permission"]["status"], "would_require_approval",
+        "{validated}"
+    );
+    assert_eq!(
+        validated["permission"]["reason"], "sensitive",
+        "{validated}"
+    );
+
+    let body = call_as(
+        &base,
+        &agent_key,
+        "inbox",
+        "get_message",
+        json!({"id": "m1"}),
+    )
+    .await;
+    assert_eq!(
+        body["status"].as_str(),
+        Some("pending_approval"),
+        "a sensitive read under read-level auto-approval must file an approval (body={body})"
+    );
+    assert_eq!(body["reason"], "sensitive", "{body}");
+
+    let approval: Value = client
+        .get(format!(
+            "{base}/v1/approvals/{}",
+            body["approval_id"].as_str().unwrap()
+        ))
+        .header("Authorization", format!("Bearer {user_key}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let tags: Vec<&str> = approval["tags"]
+        .as_array()
+        .expect("approval carries tags")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(tags.contains(&"sensitive:true"), "tags={tags:?}");
+
+    // A write is gated for the ordinary reason, so no `reason` is claimed.
+    let body = call_as(&base, &agent_key, "inbox", "create_item", json!({})).await;
+    assert_eq!(body["status"].as_str(), Some("pending_approval"), "{body}");
+    assert!(body.get("reason").is_none(), "{body}");
+}
+
+/// `auto_approve_sensitive` frees sensitive calls within the level, needs a
+/// level to mean anything, and is switched off with the level.
+#[tokio::test]
+async fn auto_approve_sensitive_frees_sensitive_reads_and_follows_the_level() {
+    let (base, _pool, admin_key, user_id, user_key, _agent_id, agent_key) =
+        setup_org_with_user_and_agent().await;
+    let client = reqwest::Client::new();
+    let svc_id =
+        create_user_service_with_paths(&base, &admin_key, &user_key, "chats", SENSITIVE_PATHS)
+            .await;
+    let myself = find_self_group(&base, &user_key, user_id).await;
+    let self_id = myself["id"].as_str().unwrap();
+    let grant = list_self_grants(&base, &user_key, self_id)
+        .await
+        .into_iter()
+        .find(|g| g["service_instance_id"].as_str() == Some(&svc_id.to_string()))
+        .expect("auto-grant exists");
+    assert_eq!(grant["auto_approve_sensitive"], false, "off by default");
+    let grant_url = format!(
+        "{base}/v1/groups/{self_id}/grants/{}",
+        grant["id"].as_str().unwrap()
+    );
+    let patch = |body: Value| {
+        client
+            .patch(&grant_url)
+            .header("Authorization", format!("Bearer {user_key}"))
+            .json(&body)
+            .send()
+    };
+
+    let resp = patch(json!({"auto_approve_sensitive": true}))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let patched: Value = resp.json().await.unwrap();
+    assert_eq!(patched["auto_approve_sensitive"], true);
+    assert_eq!(patched["auto_approve_level"], "read", "level untouched");
+
+    let body = call_as(
+        &base,
+        &agent_key,
+        "chats",
+        "get_message",
+        json!({"id": "m1"}),
+    )
+    .await;
+    assert_ne!(
+        body["status"].as_str(),
+        Some("pending_approval"),
+        "an opted-in grant frees the sensitive read (body={body})"
+    );
+
+    // Asking for sensitive auto-approval with none at all is incoherent.
+    let resp = patch(json!({"auto_approve_level": "none", "auto_approve_sensitive": true}))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+
+    // Switching auto-approval off switches its sensitive half off with it.
+    let resp = patch(json!({"auto_approve_level": "none"})).await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let patched: Value = resp.json().await.unwrap();
+    assert_eq!(patched["auto_approve_level"], "none");
+    assert_eq!(patched["auto_approve_sensitive"], false);
 }

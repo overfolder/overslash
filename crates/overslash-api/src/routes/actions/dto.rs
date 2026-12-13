@@ -239,6 +239,13 @@ pub(super) enum CallResponse {
         /// Both values are live `overslash` platform action keys, so the field
         /// carries the call to make, not prose describing it.
         next_step: &'static str,
+        /// Why this call needed a human, when the answer is not obvious:
+        /// `"sensitive"` means the grant's `auto_approve_level` would have run
+        /// it unattended, but the action is marked `x-overslash-sensitive`
+        /// and the grant does not opt into those. Omitted otherwise — an
+        /// ordinary gap in the permission chain needs no explanation.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'static str>,
         // ── Render-form fields ───────────────────────────────────────────
         // White-label integrations (Telegram/WhatsApp/web bots) render an
         // approval prompt straight off this envelope. The four fields below
@@ -321,6 +328,11 @@ pub(super) struct ResolvedMeta {
     /// Declared risk of the action (action shape only, from the action
     /// definition). `Dynamic` resolves per call via the SQL classifier.
     pub(super) risk: Option<DeclaredRisk>,
+    /// The action's `x-overslash-sensitive`, post-fold (layer masks included).
+    /// Withholds the auto-approve bypass unless a grant opts into sensitive
+    /// actions. Always `false` for verb / `http` shapes, which have no
+    /// template to declare it.
+    pub(super) sensitive: bool,
     /// Disclosure declarations from the action template (action shape only;
     /// empty for verb / `http`). Runs at approval-create and audit-write time.
     pub(super) disclose: Vec<DisclosureField>,
@@ -538,6 +550,9 @@ pub(super) struct ActionMetadata {
     /// `http` shapes leave it `None` and the caller infers from method.
     /// `Dynamic` resolves per call via the SQL classifier.
     pub(super) risk: Option<DeclaredRisk>,
+    /// See [`ResolvedMeta::sensitive`]. Carried here too so `/validate`
+    /// reports the same gate `/call` would apply.
+    pub(super) sensitive: bool,
     /// Caller-supplied raw HTTP fields used for `http`-pseudo-service
     /// permission-key derivation. Service shapes use `service_scope`.
     pub(super) raw_method: String,
@@ -627,4 +642,18 @@ pub(super) enum OAuthOutcome {
     Reauth(&'static str),
     Internal,
     Upstream,
+}
+
+/// The names of an action's params whose wire value is a serialized JSON
+/// document. Threaded onto [`ResolvedMeta`] so `apply_redactions` can descend
+/// into one without ever guessing that a string happens to hold JSON.
+pub(super) fn json_string_params(
+    action: &overslash_core::types::ServiceAction,
+) -> std::collections::BTreeSet<String> {
+    action
+        .params
+        .iter()
+        .filter(|(_, p)| p.is_json_string())
+        .map(|(name, _)| name.clone())
+        .collect()
 }

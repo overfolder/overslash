@@ -91,6 +91,7 @@ mod create_status_tests {
         ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             key: "resend".into(),
             display_name: "Resend".into(),
             description: None,

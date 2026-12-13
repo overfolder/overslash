@@ -561,6 +561,7 @@ mod tests {
         let tpl = ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),

@@ -207,6 +207,7 @@ pub fn apply_delta(
         // relaxing validation is a capability grant rather than the kind of
         // no-new-capability tuning D56 allowed for `timeout_ms`.
         default_additional_properties: base.default_additional_properties,
+        default_sensitive: base.default_sensitive,
         runtime: base.runtime,
         mcp: base.mcp.clone(),
         instance_defaults,
@@ -246,6 +247,8 @@ fn apply_action_patch(action: &mut ServiceAction, patch: &ActionPatch) {
     if let Some(ms) = patch.timeout_ms {
         action.timeout_ms = Some(ms);
     }
+    // Add-only: OR, never assign, so `resolve(child) ⊆ resolve(base)` holds.
+    action.sensitive |= patch.sensitive;
 }
 
 /// Reconcile a callable variant's two risk spellings after the patches ran:
@@ -426,6 +429,31 @@ mod tests {
             Risk::Delete,
             "the listing agrees"
         );
+    }
+
+    #[test]
+    fn a_sensitive_mask_marks_but_never_clears() {
+        let mut base = base_with_callable();
+        base.actions.get_mut("child").unwrap().sensitive = true;
+        let delta = Delta {
+            action_patch: [
+                (
+                    "parent".to_string(),
+                    ActionPatch {
+                        sensitive: true,
+                        ..Default::default()
+                    },
+                ),
+                // `false` is "no opinion", not "clear".
+                ("child".to_string(), ActionPatch::default()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let (def, _) = apply_delta(&delta, &base);
+        assert!(def.actions["parent"].sensitive);
+        assert!(def.actions["child"].sensitive);
     }
 
     #[test]

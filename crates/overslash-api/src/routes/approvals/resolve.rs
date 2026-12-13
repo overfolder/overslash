@@ -346,6 +346,9 @@ pub(super) async fn resolve_approval(
                     &ceiling,
                     &dk.service,
                     Risk::Read,
+                    // Only the ceiling verdict is read here, and sensitivity
+                    // never moves the ceiling.
+                    false,
                 );
                 if let GroupCeilingResult::ExceedsCeiling(reason) = result {
                     return Err(AppError::BadRequest(format!(
