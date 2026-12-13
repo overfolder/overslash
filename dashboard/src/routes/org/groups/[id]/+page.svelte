@@ -339,6 +339,17 @@
 		}
 	}
 
+	async function changeAutoApproveSensitive(grant: GroupGrant, auto_approve_sensitive: boolean) {
+		if (auto_approve_sensitive === grant.auto_approve_sensitive) return;
+		try {
+			const fresh = await groupsApi.patchGrant(groupId, grant.id, { auto_approve_sensitive });
+			grants = grants.map((g) => (g.id === grant.id ? fresh : g));
+		} catch (e) {
+			grantError = apiErrText(e);
+			grants = [...grants];
+		}
+	}
+
 	async function changeAccessLevel(grant: GroupGrant, access_level: string) {
 		if (access_level === grant.access_level) return;
 		try {
@@ -487,9 +498,12 @@
 											value={g.auto_approve_level}
 											accessLevel={g.access_level}
 											onchange={(level) => changeAutoApproveLevel(g, level)}
+											sensitive={g.auto_approve_sensitive}
+											onsensitivechange={(on) => changeAutoApproveSensitive(g, on)}
 										/>
 									{:else}
-										{g.auto_approve_level}
+										{g.auto_approve_level}{#if g.auto_approve_sensitive}
+											+ sensitive{/if}
 									{/if}
 								</td>
 								{#if canManageGrantRow}

@@ -12,7 +12,10 @@
 		accessLevel,
 		onchange,
 		disabled = false,
-		label = 'Auto-approve level'
+		label = 'Auto-approve level',
+		sensitive = false,
+		onsensitivechange,
+		sensitiveActions = []
 	}: {
 		value: string;
 		/** The grant's access ceiling — levels above it can't be selected. */
@@ -20,7 +23,25 @@
 		onchange: (next: string) => void;
 		disabled?: boolean;
 		label?: string;
+		/** The grant's `auto_approve_sensitive`. */
+		sensitive?: boolean;
+		/** Renders the "include sensitive actions" checkbox when given. */
+		onsensitivechange?: (next: boolean) => void;
+		/** This service's sensitive action keys, when known — named in the
+		 *  checkbox's hint so the admin sees what they are freeing. */
+		sensitiveActions?: string[];
 	} = $props();
+
+	// Sensitivity is a second, orthogonal question: not "how far up the
+	// ladder" but "does that include the actions marked as reading private
+	// data". It only widens an existing auto-approval, so with `none` there
+	// is nothing for it to widen and the box is disabled (and reads unticked,
+	// which is what the server stores).
+	let sensitiveHint = $derived(
+		sensitiveActions.length > 0
+			? `Sensitive here: ${sensitiveActions.join(', ')}`
+			: 'Actions the template marks as reading private data — messages, contacts, file contents.'
+	);
 
 	const RANK: Record<string, number> = { none: 0, read: 1, write: 2, admin: 3 };
 
@@ -54,6 +75,22 @@
 	{#if warning}
 		<p class="warn">{warning}</p>
 	{/if}
+	{#if onsensitivechange}
+		<label class="sensitive" title={sensitiveHint}>
+			<input
+				type="checkbox"
+				checked={sensitive && value !== 'none'}
+				disabled={disabled || value === 'none'}
+				onchange={(e) => onsensitivechange((e.currentTarget as HTMLInputElement).checked)}
+			/>
+			<span>Include sensitive actions</span>
+		</label>
+		{#if sensitive && value !== 'none'}
+			<p class="warn">
+				Agents in this group read private data on this service with no approval prompt.
+			</p>
+		{/if}
+	{/if}
 </div>
 
 <style>
@@ -74,6 +111,18 @@
 		background: var(--color-surface);
 	}
 	.level-select:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
+	.sensitive {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		font: var(--text-body-sm);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+	.sensitive:has(input:disabled) {
 		opacity: 0.6;
 		cursor: not-allowed;
 	}

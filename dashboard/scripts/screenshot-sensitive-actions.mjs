@@ -1,0 +1,157 @@
+// PR screenshots for sensitive actions (`x-overslash-sensitive`).
+//
+// A template marks actions that read private data (message bodies, contacts,
+// file contents). They ask a human even under a grant that auto-approves
+// reads, unless that grant also opts into sensitive actions. Three surfaces:
+//
+//   1. /services/{id}   — "sensitive" pills on the action list, and the
+//                          "Include sensitive actions" box under the Myself
+//                          grant's auto-approve select (ticked → warning line)
+//   2. /org/groups/{id} — the same box on an org group's grant
+//   3. /approvals/{id}  — the "Sensitive" badge on an approval the gate filed
+//
+// The service is a small apiKey template registered here rather than a shipped
+// one: an OAuth template would stop at `needs_authentication` before the gate
+// ever ran, and the approval frame needs the gate to run.
+//
+// Prereq: `make e2e-up`. Output: dashboard/screenshots/sensitive-*.png.
+
+import {
+	api,
+	login,
+	makeSnapper,
+	seedApproval,
+	seedGroup,
+	seedGroupGrant,
+	seedSecret,
+	seedService
+} from '../tests/scenarios/index.mjs';
+
+const session = await login('admin');
+const snap = await makeSnapper(session);
+
+const key = `inbox_demo_${Date.now()}`;
+const openapi = `openapi: 3.1.0
+info:
+  title: Inbox (demo)
+  key: ${key}
+servers:
+  - url: https://inbox.example.com
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: Authorization
+      x-overslash-template:
+        lang: jq
+        expr: '"Bearer " + .token'
+      default_secret_name: ${key}_token
+paths:
+  /labels:
+    get:
+      operationId: list_labels
+      summary: List labels
+      risk: read
+  /messages/{id}:
+    get:
+      operationId: get_message
+      summary: Read the message {id}
+      risk: read
+      sensitive: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+  /contacts:
+    get:
+      operationId: list_contacts
+      summary: List contacts
+      risk: read
+      sensitive: true
+  /messages:
+    post:
+      operationId: send_message
+      summary: Send a message
+      risk: write
+`;
+
+try {
+	await api(session, '/v1/templates', {
+		method: 'POST',
+		body: { openapi, user_level: false }
+	});
+	await seedSecret(session, { name: `${key}_token`, value: 'demo-token' });
+	const svc = await seedService(session, {
+		templateKey: key,
+		name: key,
+		secretName: `${key}_token`
+	});
+
+	// 1. Service detail: pills + the Myself grant's sensitive box.
+	{
+		const { page, ctx } = await snap.navigateAndSnap('sensitive-service-detail', `/services/${svc.id}`, {
+			viewport: { width: 1280, height: 1000 },
+			waitFor: async (p) => {
+				await p.locator('.pill-sensitive').first().waitFor({ timeout: 15_000 });
+				await p.getByText('Include sensitive actions').first().waitFor({ timeout: 15_000 });
+				await p.waitForTimeout(400);
+			}
+		});
+
+		await page.getByText('Include sensitive actions').first().click();
+		await page.getByText(/read private data on this service/).first().waitFor({ timeout: 10_000 });
+		await page.waitForTimeout(300);
+		await snap.snap(page, 'sensitive-service-detail-included');
+
+		// Dropping auto-approval to `none` switches the sensitive half off with
+		// it — the row re-renders from the PATCH response.
+		await page.locator('select.level-select').first().selectOption('none');
+		await page.waitForTimeout(600);
+		await snap.snap(page, 'sensitive-service-detail-level-none');
+		await ctx.close();
+	}
+
+	// 2. Org group detail: the same box on a shared group's grant.
+	{
+		const group = await seedGroup(session, {
+			name: `Support-${Date.now()}`,
+			description: 'Reads the shared inbox'
+		});
+		await seedGroupGrant(session, group.id, {
+			serviceInstanceId: svc.id,
+			accessLevel: 'read',
+			autoApproveLevel: 'read',
+			autoApproveSensitive: true
+		});
+		await snap.navigateAndSnap('sensitive-group-grant', `/org/groups/${group.id}`, {
+			viewport: { width: 1280, height: 800 },
+			waitFor: async (p) => {
+				await p.getByText('Include sensitive actions').first().waitFor({ timeout: 15_000 });
+				await p.waitForTimeout(400);
+			}
+		});
+	}
+
+	// 3. An approval for a sensitive read carries the badge.
+	{
+		const approval = await seedApproval(session, {
+			templateKey: key,
+			action: 'get_message',
+			params: { id: 'msg_8812' }
+		});
+		await snap.navigateAndSnap('sensitive-approval', `/approvals/${approval.id}`, {
+			viewport: { width: 1280, height: 900 },
+			waitFor: async (p) => {
+				await p.getByText('Sensitive', { exact: true }).first().waitFor({ timeout: 15_000 });
+				await p.waitForTimeout(400);
+			}
+		});
+	}
+
+	console.log('[sensitive-actions] done');
+} finally {
+	await snap.close();
+}

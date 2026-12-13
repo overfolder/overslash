@@ -48,6 +48,8 @@ export interface GroupGrant {
 	auto_approve_level: string; // "none" | "read" | "write" | "admin", <= access_level
 	/** @deprecated derived from `auto_approve_level !== 'none'`. */
 	auto_approve_reads: boolean;
+	/** Whether the level also covers actions marked sensitive. */
+	auto_approve_sensitive: boolean;
 	created_at: string;
 }
 
@@ -55,11 +57,13 @@ export interface AddGrantRequest {
 	service_instance_id: string;
 	access_level: string;
 	auto_approve_level?: string;
+	auto_approve_sensitive?: boolean;
 }
 
 export interface PatchGrantRequest {
 	access_level?: string;
 	auto_approve_level?: string;
+	auto_approve_sensitive?: boolean;
 }
 
 export interface ServiceInstanceSummary {
