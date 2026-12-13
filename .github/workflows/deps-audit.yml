@@ -5,8 +5,7 @@
 #
 #   * workflow_call — from ci.yml, on any PR / push / merge-group run that
 #     touches a manifest, a lockfile, or the scanner config (the `deps` paths
-#     filter there). Rolls up into `ci-ok`, so a PR that *introduces* a
-#     vulnerable dependency cannot merge.
+#     filter there). Rolls up into `ci-ok`.
 #   * schedule — daily, against both `dev` and `master`. Advisories are
 #     published against versions we already ship, and no PR touches those
 #     lockfiles on the day it happens. A scheduled failure opens (or bumps) a
@@ -16,6 +15,29 @@
 # deliberate: a fresh advisory against an unchanged lockfile must not block
 # every unrelated merge — it gets the SLA from the policy, tracked in the
 # issue, not a repo-wide freeze.
+#
+# Advisory jobs vs policy jobs. The jobs that fail because the outside world
+# changed — a new RustSec/GHSA/OSV advisory, a yanked crate, an advisory
+# ignore whose review date ran out — are the *advisory* jobs: `cargo-deny`
+# (advisories only), `npm-audit` and `osv-scan`. The `advisories` input picks
+# how they gate a ci.yml call:
+#
+#   * `enforce` (the default, and what schedule / dispatch always get) — a
+#     finding fails the run. ci.yml passes this for release PRs into
+#     `master` (head `dev` or `release-please--*`), pushes to `master` and
+#     merge-queue runs onto it, so no release ships a known advisory without
+#     a fix or a justified exception.
+#   * `report` — the job still runs and still shows red in the PR's check
+#     list, but `continue-on-error` keeps it out of the run's result, so
+#     `ci-ok` is not failed by it. ci.yml passes this for everything aimed at
+#     `dev`, and for PRs into `master` from any other branch (hotfixes must
+#     not wait on an advisory they did not introduce). Without it, one advisory published overnight against a crate
+#     every Dependabot PR touches (Cargo.lock) blocked every Dependabot PR,
+#     including the one that might carry the fix.
+#
+# The *policy* jobs — `cargo-deny-policy` (bans, licenses, sources),
+# `security-txt`, `image-ignores`, `subdomains` — check what the PR itself
+# wrote, so they enforce everywhere.
 #
 # Everything here reads lockfiles (plus security.txt, and live DNS for the
 # subdomain inventory); nothing compiles, and nothing runs an npm install
@@ -29,6 +51,12 @@ on:
         description: Run the subdomain check against live DNS (else table parse only)
         type: boolean
         default: false
+      advisories:
+        description: >-
+          `enforce` fails the run on an advisory finding; `report` shows it
+          (red job) without failing the run. See the header.
+        type: string
+        default: enforce
   schedule:
     # 06:17 UTC — off the top of the hour, when scheduled runs queue longest.
     - cron: "17 6 * * *"
@@ -38,9 +66,14 @@ permissions:
   contents: read
 
 jobs:
+  # RustSec advisories, unmaintained and yanked crates, and the review dates
+  # on deny.toml's ignores: an advisory job (see the header). `inputs` is
+  # empty on schedule / dispatch, so `null == 'report'` is false: those runs
+  # always enforce.
   cargo-deny:
     name: cargo-deny
     runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.advisories == 'report' }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,9 +97,31 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.20.2
-      # advisories (RustSec), licenses, bans, sources — config in deny.toml.
-      - name: cargo deny check
-        run: cargo deny --locked check
+      # RustSec — config in deny.toml's [advisories].
+      - name: cargo deny check advisories
+        run: cargo deny --locked check advisories
+
+  # The rest of deny.toml: banned crates (openssl-sys, native-tls…), the
+  # license allow list, crates.io-only sources. These change only when a PR
+  # changes the dependency set, so they enforce on every branch.
+  cargo-deny-policy:
+    name: cargo-deny (bans, licenses, sources)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ${{ github.event_name == 'schedule' && fromJSON('["dev","master"]') || fromJSON('[""]') }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deny@0.20.2
+      - name: cargo deny check bans licenses sources
+        run: cargo deny --locked check bans licenses sources
 
   # Not a dependency scan, but the same shape of problem: a date in the repo
   # that goes stale on its own. RFC 9116 clients ignore a security.txt past
@@ -135,9 +190,11 @@ jobs:
         if: env.LIVE != 'true'
         run: bash scripts/check-subdomains.sh --offline
 
+  # Advisory job (see the header).
   npm-audit:
     name: npm audit (${{ matrix.dir }})
     runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.advisories == 'report' }}
     strategy:
       fail-fast: false
       matrix:
@@ -163,9 +220,11 @@ jobs:
       - name: npm audit
         run: npm audit --audit-level=high
 
+  # Advisory job (see the header).
   osv-scan:
     name: OSV scan
     runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.advisories == 'report' }}
     strategy:
       fail-fast: false
       matrix:

@@ -623,6 +623,16 @@ jobs:
   # Here it gates only changes that can alter the dependency set or the
   # scanner config — see that file for why an unrelated PR is not blocked by
   # a fresh advisory. No toolchain, no build: well under a minute.
+  #
+  # Advisory findings enforce only on releases: PRs into `master` from `dev`
+  # or a release-please branch, pushes to master, and merge-queue runs onto
+  # it. Everything else runs in `report` mode — PRs into `dev` (every
+  # Dependabot PR) and PRs into `master` from any other branch, so an urgent
+  # hotfix is never held up by an advisory it did not introduce. In `report`
+  # mode the failing job stays red in the check list but does not fail this
+  # job, so `ci-ok` passes. bans/licenses/sources, security.txt, image exceptions
+  # and the subdomain inventory enforce everywhere. The daily schedule always
+  # enforces and files the triage issue. Policy: deps-audit.yml's header.
   deps-audit:
     name: Dependency audit
     needs: changes
@@ -630,6 +640,12 @@ jobs:
     uses: ./.github/workflows/deps-audit.yml
     with:
       subdomains-live: ${{ needs.changes.outputs.subdomains == 'true' }}
+      advisories: >-
+        ${{ ((github.event_name == 'pull_request' && github.base_ref == 'master'
+        && (github.head_ref == 'dev' || startsWith(github.head_ref, 'release-please--')))
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/master'))
+        && 'enforce' || 'report' }}
 
   # Static checks for the files no other job reads: actionlint over every
   # workflow (expression typos, unknown `needs`, bad action inputs — the
