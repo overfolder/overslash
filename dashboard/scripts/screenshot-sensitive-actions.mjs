@@ -90,12 +90,12 @@ try {
 		secretName: `${key}_token`
 	});
 
-	// 1. Service detail: pills + the Myself grant's sensitive box.
+	// 1. Service detail: the Myself grant's sensitive box (Overview tab), then
+	//    the "sensitive" pills (Actions tab).
 	{
-		const { page, ctx } = await snap.navigateAndSnap('sensitive-service-detail', `/services/${svc.id}`, {
+		const { page, ctx } = await snap.navigateAndSnap('sensitive-service-grant', `/services/${svc.id}`, {
 			viewport: { width: 1280, height: 1000 },
 			waitFor: async (p) => {
-				await p.locator('.pill-sensitive').first().waitFor({ timeout: 15_000 });
 				await p.getByText('Include sensitive actions').first().waitFor({ timeout: 15_000 });
 				await p.waitForTimeout(400);
 			}
@@ -104,13 +104,18 @@ try {
 		await page.getByText('Include sensitive actions').first().click();
 		await page.getByText(/read private data on this service/).first().waitFor({ timeout: 10_000 });
 		await page.waitForTimeout(300);
-		await snap.snap(page, 'sensitive-service-detail-included');
+		await snap.snap(page, 'sensitive-service-grant-included');
 
 		// Dropping auto-approval to `none` switches the sensitive half off with
 		// it — the row re-renders from the PATCH response.
 		await page.locator('select.level-select').first().selectOption('none');
 		await page.waitForTimeout(600);
-		await snap.snap(page, 'sensitive-service-detail-level-none');
+		await snap.snap(page, 'sensitive-service-grant-level-none');
+
+		await page.locator('nav.tabs button.tab', { hasText: 'actions' }).click();
+		await page.locator('.pill-sensitive').first().waitFor({ timeout: 15_000 });
+		await page.waitForTimeout(300);
+		await snap.snap(page, 'sensitive-service-actions');
 		await ctx.close();
 	}
 
