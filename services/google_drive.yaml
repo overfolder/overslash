@@ -230,6 +230,7 @@ paths:
       operationId: get_file_content
       summary: "Download the binary content of file {fileId}"
       risk: read
+      sensitive: true
       scope_param: fileId
       responses:
         "200":

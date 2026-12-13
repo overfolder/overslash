@@ -260,6 +260,7 @@ paths:
         come from a prior `search` in the same folder and are unique only
         within that folder — a UID from INBOX will not resolve in Archive.
       risk: read
+      sensitive: true
       requestBody:
         required: true
         content:
