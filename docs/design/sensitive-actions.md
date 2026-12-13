@@ -1,6 +1,7 @@
 # Sensitive actions
 
-**Status:** Draft. A proposal; nothing here is implemented or decided yet.
+**Status:** Implemented (D-NEXT). See "As built" at the end for where the
+implementation differs from the proposal below.
 **Date:** 2026-12-13
 
 ## Problem
@@ -227,3 +228,33 @@ Everything downstream is unchanged:
    agent that a different, non-sensitive action would go through without a
    prompt. That seems fine, since search exposes the flag anyway, but it's
    worth confirming.
+
+## As built
+
+Implemented as proposed, with these differences:
+
+- **Approvals carry a tag, not a column.** A sensitive call is tagged
+  `sensitive:true` (`routes/actions/tags.rs`), which already lands on the
+  approval, its execution and both audit rows. The dashboard's "Sensitive"
+  badge reads the tag. No `approvals.sensitive` column was needed.
+- **`reason: "sensitive"`** is on the `pending_approval` envelope and on the
+  `/validate` `would_require_approval` body. It appears only when sensitivity
+  was the *only* reason the bypass didn't fire
+  (`group_ceiling::held_for_sensitivity`).
+- **The verb shape** (`service` + `method` + `path`) takes the service's
+  `info`-level default, so a service marked sensitive as a whole can't be
+  read around through raw verbs. Per-action marks can't apply because the
+  verb names no action. Raw HTTP (`service: "http"`) is never sensitive
+  (open question 2 still stands).
+- **Not in v1:** `sensitive` on subaction variants. A variant inherits the
+  parent action's flag, since classification doesn't touch it. HubSpot isn't
+  annotated either: its CRM tools are overloaded across object types, so
+  marking them would make every deal read prompt. That waits for variant-level
+  marks.
+- **Shipped annotations are per action.** WhatsApp marks its 15 message,
+  contact, chat and media reads individually rather than using the `info`
+  default, so its writes (send, react, presence) keep their existing
+  behavior. Its credential probe moved from `list_all_contacts` (now
+  sensitive) to `cache_sync_status`.
+- **Open questions:** 1 and 2 remain open. On 3, existing grants were *not*
+  backfilled to `true`. On 4, the reason is returned to agents.
