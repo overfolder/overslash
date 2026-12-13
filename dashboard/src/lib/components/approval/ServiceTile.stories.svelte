@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import ServiceTile from './ServiceTile.svelte';
 
 	const { Story } = defineMeta({

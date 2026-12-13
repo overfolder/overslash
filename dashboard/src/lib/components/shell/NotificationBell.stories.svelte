@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import { notificationsStore } from '#lib/stores/shell.ts';
 	import NotificationBell from './NotificationBell.svelte';
 
