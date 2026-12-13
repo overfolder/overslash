@@ -232,6 +232,17 @@ impl ServiceRegistry {
             .collect()
     }
 
+    /// Whether a raw HTTP call (`service: "http"`) to `host` + `path` lands on
+    /// a sensitive action of a shipped template for that host — so reaching
+    /// Gmail through raw HTTP isn't a way around Gmail's sensitive marks.
+    /// Only shipped templates are consulted; see `ServiceDefinition::verb_is_sensitive`.
+    pub fn raw_http_is_sensitive(&self, method: &str, host: &str, path: &str) -> bool {
+        self.services
+            .values()
+            .filter(|s| s.hosts.iter().any(|h| h.eq_ignore_ascii_case(host)))
+            .any(|s| s.verb_is_sensitive(method, path))
+    }
+
     /// List all service keys.
     pub fn keys(&self) -> Vec<&str> {
         self.services.keys().map(String::as_str).collect()

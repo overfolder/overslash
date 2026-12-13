@@ -913,6 +913,42 @@ async fn sensitive_read_needs_a_human_under_read_level_auto_approve() {
     assert!(body.get("reason").is_none(), "{body}");
 }
 
+/// The verb shape names no action, so it is mapped back onto the template's
+/// actions: a raw `GET` on a sensitive action's path is held exactly like the
+/// named action, however it is spelled, and other paths keep the bypass.
+#[tokio::test]
+async fn a_verb_on_a_sensitive_actions_path_is_held_like_the_action() {
+    let (base, _pool, admin_key, _user_id, user_key, _agent_id, agent_key) =
+        setup_org_with_user_and_agent().await;
+    let client = reqwest::Client::new();
+    create_user_service_with_paths(&base, &admin_key, &user_key, "mailbox", SENSITIVE_PATHS).await;
+
+    let validate = |path: &'static str| {
+        client
+            .post(format!("{base}/v1/actions/validate"))
+            .header("Authorization", format!("Bearer {agent_key}"))
+            .json(&json!({"service": "mailbox", "method": "GET", "path": path}))
+            .send()
+    };
+    for path in [
+        "/messages/m1",
+        "//Messages/m1/?format=full",
+        "/%6Dessages/m1",
+    ] {
+        let body: Value = validate(path).await.unwrap().json().await.unwrap();
+        assert_eq!(
+            body["permission"]["status"], "would_require_approval",
+            "{path}: {body}"
+        );
+        assert_eq!(body["permission"]["reason"], "sensitive", "{path}: {body}");
+    }
+    let body: Value = validate("/items").await.unwrap().json().await.unwrap();
+    assert_ne!(
+        body["permission"]["status"], "would_require_approval",
+        "a non-sensitive path keeps the bypass: {body}"
+    );
+}
+
 /// `auto_approve_sensitive` frees sensitive calls within the level, needs a
 /// level to mean anything, and is switched off with the level.
 #[tokio::test]

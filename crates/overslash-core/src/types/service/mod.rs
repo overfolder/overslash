@@ -6,6 +6,7 @@ pub mod pagination;
 pub mod param_shape;
 pub mod risk;
 pub mod scope;
+mod sensitive_match;
 pub mod subaction;
 
 pub use action::*;

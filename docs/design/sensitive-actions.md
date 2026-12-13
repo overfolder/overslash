@@ -213,6 +213,8 @@ Everything downstream is unchanged:
 
 ## Open questions
 
+All four are resolved; see *As built* below.
+
 1. **Cap the remember TTL for sensitive actions?** For example, the org
    setting `sensitive_rule_max_ttl` defaults to the normal TTL but could be
    set lower (or to "once only").
@@ -241,11 +243,21 @@ Implemented as proposed, with these differences:
   `/validate` `would_require_approval` body. It appears only when sensitivity
   was the *only* reason the bypass didn't fire
   (`group_ceiling::held_for_sensitivity`).
-- **The verb shape** (`service` + `method` + `path`) takes the service's
-  `info`-level default, so a service marked sensitive as a whole can't be
-  read around through raw verbs. Per-action marks can't apply because the
-  verb names no action. Raw HTTP (`service: "http"`) is never sensitive
-  (open question 2 still stands).
+- **The verb shape** (`service` + `method` + `path`) is matched back onto
+  the template's own HTTP actions, for the sensitivity check only
+  (`ServiceDefinition::verb_is_sensitive`). The match is loose on purpose,
+  since a false match costs a prompt and a miss costs a bypass: methods and
+  path literals compare case-insensitively after percent-decoding, `{param}`
+  matches one segment (also inside mixed segments like `{id}:modify`), empty
+  segments and the query are ignored, and the template matches the *tail* of
+  the path so a base path in front still counts. Any sensitive match, or the
+  service's `info` default, makes the call sensitive.
+- **Raw HTTP** (`service: "http"`) is matched the same way against every
+  shipped template whose `hosts` include the target host
+  (`ServiceRegistry::raw_http_is_sensitive`), so `GET
+  https://gmail.googleapis.com/gmail/v1/users/me/messages/…` is held like
+  `gmail.get_message`. Org/user templates are not consulted for raw HTTP, and
+  MCP-runtime templates (WhatsApp, Telegram) have no HTTP paths to match.
 - **Not in v1:** `sensitive` on subaction variants. A variant inherits the
   parent action's flag, since classification doesn't touch it. HubSpot isn't
   annotated either: its CRM tools are overloaded across object types, so
@@ -256,5 +268,11 @@ Implemented as proposed, with these differences:
   default, so its writes (send, react, presence) keep their existing
   behavior. Its credential probe moved from `list_all_contacts` (now
   sensitive) to `cache_sync_status`.
-- **Open questions:** 1 and 2 remain open. On 3, existing grants were *not*
-  backfilled to `true`. On 4, the reason is returned to agents.
+- **Open questions, resolved:**
+  1. No TTL cap: a remembered rule for a sensitive call lasts as long as any
+     other rule.
+  2. Raw HTTP and the verb shape are auto-matched against known template
+     actions (above) instead of adding sensitive host/path patterns — no
+     second source of truth.
+  3. Existing grants were *not* backfilled; they start at `false`.
+  4. The reason is returned to agents.

@@ -166,6 +166,8 @@ pub(super) async fn resolve_request(
 
         // Read before `resolved_auth` is consumed field-by-field below.
         let oauth_injected = resolved_auth.oauth_injected;
+        // Before `raw_method` / `url` move into the request below.
+        let sensitive = verb_sensitive(&state.registry, &svc, service_key, &raw_method, &url);
 
         return Ok((
             ResolvedActionRequest {
@@ -192,8 +194,8 @@ pub(super) async fn resolve_request(
                     }),
                 }),
                 risk: None,
-                // No action to read a mark from: see `resolve_action_metadata`.
-                sensitive: svc.default_sensitive,
+                // Matched back onto the template: see `resolve_action_metadata`.
+                sensitive,
                 disclose: Vec::new(),
                 redact: Vec::new(),
                 json_string_params: Default::default(),

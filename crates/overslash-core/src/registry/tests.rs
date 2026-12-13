@@ -635,3 +635,26 @@ fn shipped_services_have_no_silent_skips() {
         );
     }
 }
+
+#[test]
+fn raw_http_to_a_shipped_sensitive_action_is_sensitive() {
+    let reg = ServiceRegistry::load_from_dir(
+        &shipped_services_dir(),
+        crate::template_vars::Vars::for_tests(),
+    )
+    .unwrap();
+    // gmail get_message / get_thread are marked sensitive.
+    assert!(reg.raw_http_is_sensitive(
+        "GET",
+        "gmail.googleapis.com",
+        "/gmail/v1/users/me/messages/18c2?format=full"
+    ));
+    assert!(reg.raw_http_is_sensitive(
+        "GET",
+        "Gmail.GoogleAPIs.com",
+        "/gmail/v1/users/me/threads/18c2"
+    ));
+    // Labels aren't private content; an unknown host matches nothing.
+    assert!(!reg.raw_http_is_sensitive("GET", "gmail.googleapis.com", "/gmail/v1/users/me/labels"));
+    assert!(!reg.raw_http_is_sensitive("GET", "example.com", "/gmail/v1/users/me/messages/1"));
+}
