@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Group, GroupGrantPick } from '#lib/api/groups.ts';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 
 	let {
 		groups,
@@ -80,8 +81,14 @@
 			value={autoApprove}
 			accessLevel={accessLevel}
 			onchange={(level) => (autoApprove = level as 'none' | 'read' | 'write' | 'admin')}
-			sensitive={autoApproveSensitive}
-			onsensitivechange={(next) => (autoApproveSensitive = next)}
+		/>
+	</div>
+	<div class="field narrow">
+		<span class="label">Sensitive</span>
+		<SensitiveToggle
+			checked={autoApproveSensitive}
+			level={autoApprove}
+			onchange={(next) => (autoApproveSensitive = next)}
 		/>
 	</div>
 	<button type="button" class="btn primary" onclick={add} disabled={!groupId || busy}>
@@ -103,6 +110,9 @@
 		flex-direction: column;
 		gap: 0.4rem;
 		min-width: 180px;
+	}
+	.field.narrow {
+		min-width: 0;
 	}
 	.field select {
 		padding: 0.5rem 0.7rem;

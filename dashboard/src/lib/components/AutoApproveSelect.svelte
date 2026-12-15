@@ -1,6 +1,4 @@
 <script lang="ts">
-	import ToggleSwitch from '#lib/components/ToggleSwitch.svelte';
-
 	// Auto-approval rides the same read < write < admin ladder as the grant's
 	// access level, bounded by it — so the ceiling both gates the options and
 	// decides how loud the warning needs to be. Rendering the out-of-range
@@ -14,10 +12,7 @@
 		accessLevel,
 		onchange,
 		disabled = false,
-		label = 'Auto-approve level',
-		sensitive = false,
-		onsensitivechange,
-		sensitiveActions = []
+		label = 'Auto-approve level'
 	}: {
 		value: string;
 		/** The grant's access ceiling — levels above it can't be selected. */
@@ -25,26 +20,7 @@
 		onchange: (next: string) => void;
 		disabled?: boolean;
 		label?: string;
-		/** The grant's `auto_approve_sensitive`. */
-		sensitive?: boolean;
-		/** Renders the "Sensitive actions" toggle when given. */
-		onsensitivechange?: (next: boolean) => void;
-		/** This service's sensitive action keys, when known — named in the
-		 *  toggle's hint so the admin sees what they are freeing. */
-		sensitiveActions?: string[];
 	} = $props();
-
-	// Sensitivity is a second, orthogonal question: not "how far up the
-	// ladder" but "does that include the actions marked as reading private
-	// data". It only widens an existing auto-approval, so with `none` there
-	// is nothing for it to widen and the toggle is disabled (and reads off,
-	// which is what the server stores).
-	const sensitiveLabelId = $props.id();
-	let sensitiveHint = $derived(
-		sensitiveActions.length > 0
-			? `Sensitive here: ${sensitiveActions.join(', ')}`
-			: 'Actions the template marks as reading private data — messages, contacts, file contents.'
-	);
 
 	const RANK: Record<string, number> = { none: 0, read: 1, write: 2, admin: 3 };
 
@@ -78,23 +54,6 @@
 	{#if warning}
 		<p class="warn">{warning}</p>
 	{/if}
-	{#if onsensitivechange}
-		<div class="sensitive" class:off={disabled || value === 'none'} title={sensitiveHint}>
-			<ToggleSwitch
-				size="sm"
-				checked={sensitive && value !== 'none'}
-				disabled={disabled || value === 'none'}
-				labelledby={sensitiveLabelId}
-				onchange={onsensitivechange}
-			/>
-			<span id={sensitiveLabelId}>Sensitive actions</span>
-		</div>
-		{#if sensitive && value !== 'none'}
-			<p class="warn">
-				Agents in this group read private data on this service with no approval prompt.
-			</p>
-		{/if}
-	{/if}
 </div>
 
 <style>
@@ -117,16 +76,6 @@
 	.level-select:disabled {
 		opacity: 0.6;
 		cursor: not-allowed;
-	}
-	.sensitive {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2);
-		font: var(--text-body-sm);
-		color: var(--color-text-secondary);
-	}
-	.sensitive.off {
-		opacity: 0.6;
 	}
 	.warn {
 		margin: 0;

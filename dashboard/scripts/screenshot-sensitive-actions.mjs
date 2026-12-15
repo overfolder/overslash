@@ -5,11 +5,11 @@
 // reads, unless that grant also opts into sensitive actions. Three surfaces:
 //
 //   1. /services/{id}   — "sensitive" pills on the action list, and the
-//                          "Sensitive actions" toggle under the Myself
-//                          grant's auto-approve select (on → warning line)
-//   2. /org/groups/{id} — the same toggle on an org group's grant
+//                          "Sensitive" column on the grants table, its own
+//                          toggle beside Auto-approve (on → warning line)
+//   2. /org/groups/{id} — the same column on an org group's grants
 //   3. /approvals/{id}  — the "Sensitive" badge on an approval the gate filed
-//   4. /services/new    — the toggle in the create wizard's group picker
+//   4. /services/new    — the Sensitive field in the wizard's group picker
 //
 // The service is a small apiKey template registered here rather than a shipped
 // one: an OAuth template would stop at `needs_authentication` before the gate
@@ -180,7 +180,7 @@ try {
 		);
 		const field = page.locator('.groups-field');
 		await field.getByRole('button', { name: 'Add group' }).click();
-		await field.getByText('auto-approve read + sensitive').waitFor({ timeout: 10_000 });
+		await field.locator('.grant-meta', { hasText: /^sensitive$/ }).waitFor({ timeout: 10_000 });
 		await page.waitForTimeout(300);
 		await snap.snap(page, 'sensitive-wizard-picked');
 		await ctx.close();

@@ -21,6 +21,7 @@
 	import PillPicker from '#lib/components/PillPicker.svelte';
 	import { makeIdentityFormatter, shortEmail } from '#lib/identityDisplay.ts';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 
 	const groupId = $derived(page.params.id as string);
 
@@ -469,6 +470,7 @@
 							<th>Service</th>
 							<th>Access level</th>
 							<th>Auto-approve</th>
+							<th>Sensitive</th>
 							{#if canManageGrantRow}<th></th>{/if}
 						</tr>
 					</thead>
@@ -501,12 +503,20 @@
 											value={g.auto_approve_level}
 											accessLevel={g.access_level}
 											onchange={(level) => changeAutoApproveLevel(g, level)}
-											sensitive={g.auto_approve_sensitive}
-											onsensitivechange={(on) => changeAutoApproveSensitive(g, on)}
 										/>
 									{:else}
-										{g.auto_approve_level}{#if g.auto_approve_sensitive}
-											+ sensitive{/if}
+										{g.auto_approve_level}
+									{/if}
+								</td>
+								<td>
+									{#if !isSelfGroup || isSelfOwner}
+										<SensitiveToggle
+											checked={g.auto_approve_sensitive}
+											level={g.auto_approve_level}
+											onchange={(on) => changeAutoApproveSensitive(g, on)}
+										/>
+									{:else}
+										{g.auto_approve_sensitive ? 'yes' : 'no'}
 									{/if}
 								</td>
 								{#if canManageGrantRow}
@@ -539,8 +549,14 @@
 							value={newAutoApproveLevel}
 							accessLevel={newAccessLevel}
 							onchange={(level) => (newAutoApproveLevel = level)}
-							sensitive={newAutoApproveSensitive}
-							onsensitivechange={(next) => (newAutoApproveSensitive = next)}
+						/>
+					</span>
+					<span class="inline">
+						<span>Sensitive</span>
+						<SensitiveToggle
+							checked={newAutoApproveSensitive}
+							level={newAutoApproveLevel}
+							onchange={(next) => (newAutoApproveSensitive = next)}
 						/>
 					</span>
 					<button type="submit" class="btn btn-primary" disabled={addingGrant}>

@@ -50,6 +50,7 @@
 	import { cleanServiceMap } from '#lib/service-maps.ts';
 	import ToggleSwitch from '#lib/components/ToggleSwitch.svelte';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 	import { resolveOwner, ownerLabel, ownerTitle } from '#lib/ownerLabel.ts';
 	import { probeRejected } from '#lib/public-request.ts';
 	import { failureKind } from '#lib/setup-outcome.ts';
@@ -1259,6 +1260,7 @@
 								<th>Group</th>
 								<th>Access</th>
 								<th>Auto-approve</th>
+								<th>Sensitive</th>
 								{#if !isSystem}<th class="actions-col"></th>{/if}
 							</tr>
 						</thead>
@@ -1295,13 +1297,21 @@
 												value={g.auto_approve_level}
 												accessLevel={g.access_level}
 												onchange={(level) => changeGrantAutoApproveLevel(g, level)}
-												sensitive={g.auto_approve_sensitive}
-												onsensitivechange={(on) => changeGrantAutoApproveSensitive(g, on)}
+											/>
+										{:else}
+											{g.auto_approve_level}
+										{/if}
+									</td>
+									<td>
+										{#if canRemoveGrant(g)}
+											<SensitiveToggle
+												checked={g.auto_approve_sensitive}
+												level={g.auto_approve_level}
+												onchange={(on) => changeGrantAutoApproveSensitive(g, on)}
 												sensitiveActions={sensitiveActionKeys}
 											/>
 										{:else}
-											{g.auto_approve_level}{#if g.auto_approve_sensitive}
-												+ sensitive{/if}
+											{g.auto_approve_sensitive ? 'yes' : 'no'}
 										{/if}
 									</td>
 									{#if !isSystem}
