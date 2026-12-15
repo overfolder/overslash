@@ -47,6 +47,7 @@
 	let newServiceId = $state('');
 	let newAccessLevel = $state('read');
 	let newAutoApproveLevel = $state('none');
+	let newAutoApproveSensitive = $state(false);
 	let addingGrant = $state(false);
 	let grantError = $state<string | null>(null);
 
@@ -272,12 +273,14 @@
 			const g = await groupsApi.addGrant(groupId, {
 				service_instance_id: newServiceId,
 				access_level: newAccessLevel,
-				auto_approve_level: newAutoApproveLevel
+				auto_approve_level: newAutoApproveLevel,
+				auto_approve_sensitive: newAutoApproveLevel !== 'none' && newAutoApproveSensitive
 			});
 			grants = [...grants, g];
 			newServiceId = '';
 			newAccessLevel = 'read';
 			newAutoApproveLevel = 'none';
+			newAutoApproveSensitive = false;
 		} catch (e) {
 			grantError = apiErrText(e);
 		} finally {
@@ -536,6 +539,8 @@
 							value={newAutoApproveLevel}
 							accessLevel={newAccessLevel}
 							onchange={(level) => (newAutoApproveLevel = level)}
+							sensitive={newAutoApproveSensitive}
+							onsensitivechange={(next) => (newAutoApproveSensitive = next)}
 						/>
 					</span>
 					<button type="submit" class="btn btn-primary" disabled={addingGrant}>

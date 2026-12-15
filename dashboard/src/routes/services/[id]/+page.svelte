@@ -75,7 +75,7 @@
 	// A callable variant is listed once, under its parent, rather than again as
 	// a row of its own that would read as a second upstream tool.
 	const topLevelActions = $derived(actions.filter((a) => !a.subaction_of));
-	// Named in the grant editor's "include sensitive actions" hint.
+	// Named in the grant editor's "Sensitive actions" toggle hint.
 	const sensitiveActionKeys = $derived(
 		actions.filter((a) => a.sensitive).map((a) => a.mcp_tool ?? a.key)
 	);
@@ -905,7 +905,8 @@
 			await groupsApi.addGrant(pick.group_id, {
 				service_instance_id: svc.id,
 				access_level: pick.access_level,
-				auto_approve_level: pick.auto_approve_level
+				auto_approve_level: pick.auto_approve_level,
+				auto_approve_sensitive: pick.auto_approve_sensitive
 			});
 			if (destroyed) return;
 			const fresh = await listServiceGroups(svc.id, ctrl.signal);

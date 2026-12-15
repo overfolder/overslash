@@ -30,6 +30,8 @@ export interface GroupGrantPick {
 	access_level: 'read' | 'write' | 'admin';
 	/** Never above `access_level` — the API rejects the pair with a 400. */
 	auto_approve_level: 'none' | 'read' | 'write' | 'admin';
+	/** Auto-approve also covers sensitive actions. Only `true` with a level. */
+	auto_approve_sensitive?: boolean;
 }
 
 export interface CreateGroupRequest {

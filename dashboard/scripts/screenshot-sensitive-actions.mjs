@@ -5,10 +5,11 @@
 // reads, unless that grant also opts into sensitive actions. Three surfaces:
 //
 //   1. /services/{id}   — "sensitive" pills on the action list, and the
-//                          "Include sensitive actions" box under the Myself
-//                          grant's auto-approve select (ticked → warning line)
-//   2. /org/groups/{id} — the same box on an org group's grant
+//                          "Sensitive actions" toggle under the Myself
+//                          grant's auto-approve select (on → warning line)
+//   2. /org/groups/{id} — the same toggle on an org group's grant
 //   3. /approvals/{id}  — the "Sensitive" badge on an approval the gate filed
+//   4. /services/new    — the toggle in the create wizard's group picker
 //
 // The service is a small apiKey template registered here rather than a shipped
 // one: an OAuth template would stop at `needs_authentication` before the gate
@@ -96,12 +97,12 @@ try {
 		const { page, ctx } = await snap.navigateAndSnap('sensitive-service-grant', `/services/${svc.id}`, {
 			viewport: { width: 1280, height: 1000 },
 			waitFor: async (p) => {
-				await p.getByText('Include sensitive actions').first().waitFor({ timeout: 15_000 });
+				await p.getByRole('switch', { name: 'Sensitive actions' }).first().waitFor({ timeout: 15_000 });
 				await p.waitForTimeout(400);
 			}
 		});
 
-		await page.getByText('Include sensitive actions').first().click();
+		await page.getByRole('switch', { name: 'Sensitive actions' }).first().click();
 		await page.getByText(/read private data on this service/).first().waitFor({ timeout: 10_000 });
 		await page.waitForTimeout(300);
 		await snap.snap(page, 'sensitive-service-grant-included');
@@ -134,7 +135,7 @@ try {
 		await snap.navigateAndSnap('sensitive-group-grant', `/org/groups/${group.id}`, {
 			viewport: { width: 1280, height: 800 },
 			waitFor: async (p) => {
-				await p.getByText('Include sensitive actions').first().waitFor({ timeout: 15_000 });
+				await p.getByRole('switch', { name: 'Sensitive actions' }).first().waitFor({ timeout: 15_000 });
 				await p.waitForTimeout(400);
 			}
 		});
@@ -154,6 +155,35 @@ try {
 				await p.waitForTimeout(400);
 			}
 		});
+	}
+
+	// 4. Create wizard: the group picker offers the toggle too, and the picked
+	//    grant lists "+ sensitive".
+	{
+		const { page, ctx } = await snap.navigateAndSnap(
+			'sensitive-wizard-picker',
+			`/services/new?template=${key}`,
+			{
+				viewport: { width: 1280, height: 1000 },
+				waitFor: async (p) => {
+					const userLevel = p.getByRole('switch', { name: /create as user-level/i });
+					await userLevel.waitFor({ timeout: 15_000 });
+					if ((await userLevel.getAttribute('aria-checked')) === 'true') await userLevel.click();
+					const field = p.locator('.groups-field');
+					await field.locator('select').first().selectOption({ label: 'Everyone' });
+					await field.locator('select.level-select').selectOption('read');
+					await field.getByRole('switch', { name: 'Sensitive actions' }).click();
+					await field.getByText(/read private data on this service/).waitFor({ timeout: 10_000 });
+					await p.waitForTimeout(300);
+				}
+			}
+		);
+		const field = page.locator('.groups-field');
+		await field.getByRole('button', { name: 'Add group' }).click();
+		await field.getByText('auto-approve read + sensitive').waitFor({ timeout: 10_000 });
+		await page.waitForTimeout(300);
+		await snap.snap(page, 'sensitive-wizard-picked');
+		await ctx.close();
 	}
 
 	console.log('[sensitive-actions] done');
