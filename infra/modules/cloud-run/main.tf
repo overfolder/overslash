@@ -547,6 +547,9 @@ locals {
     } : {},
     { for k, g in var.platform_gateways : "OVERSLASH_PLATFORM_GATEWAY_${upper(k)}_SECRET_NAME" => g.secret_name },
     { for k, g in var.platform_gateways : "OVERSLASH_PLATFORM_GATEWAY_${upper(k)}_HOST" => g.host },
+    # The shipped template each key serves (`platform_gate`): only that
+    # template, or a layer derived from it, may carry the key.
+    { for k, g in var.platform_gateways : "OVERSLASH_PLATFORM_GATEWAY_${upper(k)}_TEMPLATE" => k },
     { for k, v in var.template_vars : "OVERSLASH_TEMPLATE_VAR_${k}" => v if v != "" },
     var.trusted_proxy_hops > 0 ? { OVERSLASH_TRUSTED_PROXY_HOPS = tostring(var.trusted_proxy_hops) } : {},
     var.trusted_proxy_cidrs != "" ? { OVERSLASH_TRUSTED_PROXIES = var.trusted_proxy_cidrs } : {},

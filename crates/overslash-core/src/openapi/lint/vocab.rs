@@ -133,6 +133,7 @@ pub(super) fn allowed_plain(pos: Pos) -> Option<&'static [&'static str]> {
             "provider",
             "scopes",
             "generate",
+            "release_tool",
             "gateway",
         ],
         Pos::McpGateway => &["header", "default_secret_name", "optional"],

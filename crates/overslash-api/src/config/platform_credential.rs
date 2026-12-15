@@ -27,6 +27,14 @@ pub struct PlatformCredential {
     pub secret_name: String,
     /// The only host the value may be sent to, lowercased.
     pub host: String,
+    /// The shipped (global, `services/*.yaml`) template this credential
+    /// serves — `email` for overfwd, `whatsapp` for the hosted WhatsApp
+    /// gateway. The host pin alone says *where* the key may go; this says
+    /// *on whose behalf*: only a request built from this template — directly
+    /// or through an org/user layer derived from it — to its own endpoint may
+    /// carry the key (`platform_gate`). A tenant-authored template, which can
+    /// name any `default_secret_name` and any host, never can.
+    pub template: String,
     /// The credential itself. Cloud Run surfaces the Secret Manager value as
     /// an env var, same as `stripe_secret_key` and friends.
     pub value: String,
@@ -45,12 +53,24 @@ impl Config {
     /// carries no host, resolves to `None`: a URL we can't reason about is not
     /// one we hand a credential to.
     pub fn platform_credential_for(&self, secret_name: &str, url: &str) -> Option<&str> {
+        self.platform_credential_pinned(secret_name, url)
+            .map(|c| c.value.as_str())
+    }
+
+    /// [`platform_credential_for`](Self::platform_credential_for), returning
+    /// the whole entry — the admission check (`platform_gate`) needs the
+    /// template it is bound to, not just the value.
+    pub fn platform_credential_pinned(
+        &self,
+        secret_name: &str,
+        url: &str,
+    ) -> Option<&PlatformCredential> {
         let cred = self
             .platform_credentials
             .iter()
             .find(|c| c.secret_name == secret_name)?;
         let host = url::Url::parse(url).ok()?.host_str()?.to_ascii_lowercase();
-        (host == cred.host).then_some(cred.value.as_str())
+        (host == cred.host).then_some(cred)
     }
 }
 
@@ -67,11 +87,13 @@ mod tests {
                 secret_name: "overfwd_gateway_key".into(),
                 host: "mailbox.overslash.com".into(),
                 value: "platform-key".into(),
+                template: "email".into(),
             },
             PlatformCredential {
                 secret_name: "whatsapp_gateway_key".into(),
                 host: "whatsapp-mcp.overslash.com".into(),
                 value: "whatsapp-key".into(),
+                template: "whatsapp".into(),
             },
         ];
         cfg
@@ -138,18 +160,46 @@ mod tests {
                 "telegram-mcp.overslash.com",
             ),
             ("OVERSLASH_PLATFORM_GATEWAY_TELEGRAM_KEY", "k2"),
+            (
+                "OVERSLASH_PLATFORM_GATEWAY_TELEGRAM_TEMPLATE",
+                " telegram_hosted ",
+            ),
             ("UNRELATED", "x"),
         ]));
-        let got: Vec<(&str, &str, &str)> = creds
+        let got: Vec<(&str, &str, &str, &str)> = creds
             .iter()
-            .map(|c| (c.secret_name.as_str(), c.host.as_str(), c.value.as_str()))
+            .map(|c| {
+                (
+                    c.secret_name.as_str(),
+                    c.host.as_str(),
+                    c.value.as_str(),
+                    c.template.as_str(),
+                )
+            })
             .collect();
+        // The unsuffixed triple serves `email` (it predates `_TEMPLATE`); a
+        // suffixed set defaults to its id, lowercased, unless it names one.
         assert_eq!(
             got,
             vec![
-                ("overfwd_gateway_key", "mailbox.overslash.com", "k0"),
-                ("telegram_gateway_key", "telegram-mcp.overslash.com", "k2"),
-                ("whatsapp_gateway_key", "whatsapp-mcp.overslash.com", "k1"),
+                (
+                    "overfwd_gateway_key",
+                    "mailbox.overslash.com",
+                    "k0",
+                    "email"
+                ),
+                (
+                    "telegram_gateway_key",
+                    "telegram-mcp.overslash.com",
+                    "k2",
+                    "telegram_hosted"
+                ),
+                (
+                    "whatsapp_gateway_key",
+                    "whatsapp-mcp.overslash.com",
+                    "k1",
+                    "whatsapp"
+                ),
             ]
         );
     }
@@ -249,9 +299,15 @@ mod tests {
                 .is_none()
         );
         // A partial config must not half-activate the rung.
-        assert!(parse_platform_credential(Some("overfwd_gateway_key"), Some("h"), None).is_none());
-        assert!(parse_platform_credential(Some("overfwd_gateway_key"), None, Some("k")).is_none());
-        assert!(parse_platform_credential(None, Some("h"), Some("k")).is_none());
-        assert!(parse_platform_credential(Some("n"), Some("  "), Some("k")).is_none());
+        assert!(
+            parse_platform_credential(Some("overfwd_gateway_key"), Some("h"), None, "email")
+                .is_none()
+        );
+        assert!(
+            parse_platform_credential(Some("overfwd_gateway_key"), None, Some("k"), "email")
+                .is_none()
+        );
+        assert!(parse_platform_credential(None, Some("h"), Some("k"), "email").is_none());
+        assert!(parse_platform_credential(Some("n"), Some("  "), Some("k"), "email").is_none());
     }
 }

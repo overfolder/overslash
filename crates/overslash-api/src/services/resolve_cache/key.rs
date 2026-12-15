@@ -77,7 +77,18 @@ pub fn http_credential_fingerprint(
         // rides along so two slots bound to the same secret stay distinct.
         let mut refs: Vec<String> = secrets
             .iter()
-            .map(|s| format!("{}={}", s.name, s.vault_names().join("+")))
+            // The platform admission decides whether the platform's key or a
+            // vault copy is sent, so it partitions the entry too.
+            .map(|s| {
+                format!(
+                    "{}={}{}",
+                    s.name,
+                    s.vault_names().join("+"),
+                    s.platform
+                        .as_deref()
+                        .map_or_else(String::new, |t| format!("@{t}"))
+                )
+            })
             .collect();
         refs.sort();
         return format!("vault:{}", refs.join(","));
@@ -120,9 +131,12 @@ pub fn mcp_credential_fingerprint(
                 || "-".to_string(),
                 |g| {
                     format!(
-                        "{}{}",
+                        "{}{}{}",
                         g.default_secret_name,
-                        if g.platform_only { "!" } else { "" }
+                        if g.platform_only { "!" } else { "" },
+                        g.platform
+                            .as_deref()
+                            .map_or_else(String::new, |t| format!("@{t}"))
                     )
                 },
             );

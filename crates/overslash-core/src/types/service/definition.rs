@@ -208,6 +208,14 @@ pub enum McpAuth {
         /// owner's own server and must still bring that server's token.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         generate: bool,
+        /// With `generate`: the tool Overslash calls, with no arguments, to
+        /// close the tenant's session upstream when the instance that minted
+        /// the token is deleted (whatsapp-mcp-docker's `session_close`). The
+        /// gateway would otherwise keep the session — a linked phone and its
+        /// message cache — until its own idle sweep, if it has one. Best-effort:
+        /// a failure is logged and never blocks the delete.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release_tool: Option<String>,
         /// A second, deployment-level key sent beside the bearer — the outer
         /// key of a multi-tenant gateway. See [`McpGateway`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -252,6 +260,12 @@ pub struct McpGateway {
     /// credential may fill the qualified `default_secret_name`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub platform_only: bool,
+    /// Resolved copies only, never authored: the shipped template the
+    /// platform credential was admitted for on this call
+    /// (`platform_gate::admit`). `None` means the platform rung is closed —
+    /// the key can come only from the vault, or not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 impl McpAuth {
@@ -260,6 +274,7 @@ impl McpAuth {
         Self::Bearer {
             secret_name,
             generate: false,
+            release_tool: None,
             gateway: None,
         }
     }

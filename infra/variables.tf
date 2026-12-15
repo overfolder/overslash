@@ -505,7 +505,9 @@ variable "hosted_mcp_gateways" {
     env                   = optional(map(string), {})
     env_secrets           = optional(map(string), {})
     cpu                   = optional(string, "1")
-    memory                = optional(string, "512Mi")
+    # Media is cached on the instance's in-memory disk even with Postgres;
+    # budget it here and cap it with env MEDIA_MAX_BYTES / MEDIA_TTL.
+    memory                = optional(string, "1Gi")
     min_instances         = optional(number, 1)
     max_instances         = optional(number, 1)
     concurrency           = optional(number, 40)
@@ -520,6 +522,22 @@ variable "hosted_mcp_gateways" {
   validation {
     condition     = alltrue([for g in values(var.hosted_mcp_gateways) : can(regex("@sha256:[0-9a-f]{64}$", g.image))])
     error_message = "Every hosted_mcp_gateways image must be digest-pinned (…@sha256:<64 hex chars>)."
+  }
+
+  # whatsapp-mcp-docker keeps device keys and the session registry in SQLite
+  # under /data without DATABASE_URL, and Cloud Run's disk is wiped on every
+  # restart: every tenant would re-pair after each deploy.
+  validation {
+    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env_secrets, {})), "DATABASE_URL")
+    error_message = "hosted_mcp_gateways.whatsapp needs env_secrets.DATABASE_URL: without Postgres every session is lost on restart."
+  }
+
+  # Deleted instances close their session (`release_tool`), but a token that
+  # is never used again (an abandoned pairing) only goes away through the
+  # gateway's own sweep; unset, it holds a MAX_SESSIONS slot forever.
+  validation {
+    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
+    error_message = "hosted_mcp_gateways.whatsapp needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
   }
 }
 

@@ -51,6 +51,14 @@ pub struct SecretRef {
     /// instance-config param pin already baked into the stored args.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub config: BTreeMap<String, String>,
+    /// The shipped template this ref was admitted to the platform credential
+    /// rung for (`platform_gate`), set only by the resolver. `None` closes the
+    /// rung: an empty org vault then means a missing credential, never the
+    /// platform's key. Persisted with approvals so a replay keeps the
+    /// admission it was approved under; the send path still re-checks the
+    /// host. Caller-supplied refs (Mode A) are always reset to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 
     /// Accepted and ignored. Predecessor of `template` on template-compiled
     /// refs; kept only so `ActionRequest`s persisted on approvals from before

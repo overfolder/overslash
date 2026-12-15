@@ -254,30 +254,33 @@ pub fn reject_inline_credentials(request: &ActionRequest) -> Result<(), AppError
 /// origin behind the same bearer. `body` stays `None` either way — an upload's
 /// bytes are not in the row, they arrive when the capability is redeemed.
 pub fn bearer_request(method: &str, url: String, auth: Option<McpBearerRef<'_>>) -> ActionRequest {
-    let header_ref = |name: &str, header: &str, prefix: Option<&str>| SecretRef {
-        name: name.to_string(),
-        inject_as: InjectAs::Header,
-        header_name: Some(header.into()),
-        query_param: None,
-        prefix: prefix.map(str::to_string),
-        template: None,
-        bindings: Default::default(),
-        config: Default::default(),
-        // Legacy field, accepted and ignored; never set on new refs.
-        encode: None,
-    };
+    let header_ref =
+        |name: &str, header: &str, prefix: Option<&str>, platform: Option<&str>| SecretRef {
+            name: name.to_string(),
+            inject_as: InjectAs::Header,
+            header_name: Some(header.into()),
+            query_param: None,
+            prefix: prefix.map(str::to_string),
+            template: None,
+            bindings: Default::default(),
+            config: Default::default(),
+            platform: platform.map(str::to_string),
+            // Legacy field, accepted and ignored; never set on new refs.
+            encode: None,
+        };
     let mut secrets = Vec::new();
     if let Some(auth) = auth {
         secrets.push(header_ref(
             auth.secret_name,
             "Authorization",
             Some("Bearer "),
+            None,
         ));
         // The gateway key re-resolves at redemption like the bearer: its
         // qualified path from the vault, else — an org path only — the
         // platform credential, host-checked again against this URL.
-        if let Some((path, header)) = auth.gateway {
-            secrets.push(header_ref(path, header, None));
+        if let Some((path, header, platform)) = auth.gateway {
+            secrets.push(header_ref(path, header, None, platform));
         }
     }
     ActionRequest {
@@ -296,7 +299,10 @@ pub fn bearer_request(method: &str, url: String, auth: Option<McpBearerRef<'_>>)
 #[derive(Clone, Copy)]
 pub struct McpBearerRef<'a> {
     pub secret_name: &'a str,
-    pub gateway: Option<(&'a str, &'a str)>,
+    /// Path, header, and the shipped template the platform rung was
+    /// admitted for (`platform_gate`) — carried so the transfer, resolved
+    /// again at redemption, fills the same key the call did.
+    pub gateway: Option<(&'a str, &'a str, Option<&'a str>)>,
 }
 
 impl<'a> McpBearerRef<'a> {
@@ -313,18 +319,21 @@ impl<'a> McpBearerRef<'a> {
             return Ok(None);
         };
         let gateway = match gateway {
-            // A stored transfer re-resolves through the vault, which cannot
-            // express "platform rung only" — and that case only arises when
-            // the org vault was refused for this destination. Rather than
-            // risk reading it at redemption, refuse the transfer.
+            Some(g) if g.platform.is_some() => Some((
+                g.default_secret_name.as_str(),
+                g.header.as_str(),
+                g.platform.as_deref(),
+            )),
+            // Vault-only with the vault refused cannot be expressed on a
+            // stored transfer. Unreachable today — resolution sets
+            // `platform_only` only together with `platform` — but refusing is
+            // the safe reading if that ever changes.
             Some(g) if g.platform_only => {
                 return Err(AppError::BadRequest(
-                    "media transfers are not supported for this instance's endpoint; \
-                     its gateway key can only come from the platform"
-                        .into(),
+                    "media transfers are not supported for this instance's endpoint".into(),
                 ));
             }
-            Some(g) => Some((g.default_secret_name.as_str(), g.header.as_str())),
+            Some(g) => Some((g.default_secret_name.as_str(), g.header.as_str(), None)),
             None => None,
         };
         Ok(Some(Self {

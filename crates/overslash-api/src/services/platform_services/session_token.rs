@@ -157,7 +157,20 @@ pub async fn release_session_token(
     }
 }
 
+/// Whether `instance` is bound to a session token with the shape
+/// [`mint_session_token`] gives one. The platform gateway's key is released
+/// only to such an instance (`mcp_resolve::resolve_mcp_gateway`): the gateway
+/// selects the tenant by token alone, so an instance must not bring one of
+/// its owner's choosing to the shared deployment.
+pub fn uses_minted_session_token(instance: &ServiceInstanceRow) -> bool {
+    minted_binding(instance).is_some()
+}
+
 /// The instance's bearer binding, if it is one [`mint_session_token`] wrote.
+pub fn minted_session_binding(instance: &ServiceInstanceRow) -> Option<SecretPath> {
+    minted_binding(instance)
+}
+
 fn minted_binding(instance: &ServiceInstanceRow) -> Option<SecretPath> {
     let stored = instance.secret_name.as_deref()?;
     let path = crate::services::secret_paths::readable_instance_binding(

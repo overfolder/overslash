@@ -290,6 +290,9 @@ pub async fn canonicalize_explicit_refs(
     let mut out = Vec::with_capacity(refs.len());
     for r in refs {
         let mut r = r.clone();
+        // Only the resolver admits a ref to the platform credential rung;
+        // a caller naming its own secret never does.
+        r.platform = None;
         if r.bindings.is_empty() {
             // One implicit slot whose secret is `name` itself.
             r.bindings.insert(r.name.clone(), r.name.clone());

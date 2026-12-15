@@ -76,9 +76,10 @@ pub async fn resolve_headers(
 }
 
 /// The gateway key for a *resolved* [`McpGateway`] (see
-/// `mcp_resolve::resolve_mcp_gateway`): its qualified path from the vault,
-/// else — for an org path only — the platform credential pinned to `url`'s
-/// host. `Ok(None)` when an optional key has gone missing since resolution.
+/// `mcp_resolve::resolve_mcp_gateway`): the platform credential pinned to
+/// `url`'s host when resolution admitted it (`gw.platform`), else its
+/// qualified path from the vault. `Ok(None)` when an optional key has gone
+/// missing since resolution.
 async fn gateway_value(
     state: &AppState,
     scope: &OrgScope,
@@ -91,7 +92,15 @@ async fn gateway_value(
             gw.default_secret_name
         )));
     };
-    if !gw.platform_only
+    // The platform's own gateway, admitted at resolution (`platform_gate`):
+    // its key and nothing else. The host is re-checked here, for every send —
+    // an approval resolved against the platform gateway and replayed after
+    // the instance was repointed cannot carry the key out.
+    if gw.platform.is_some() && path.ns == SecretNamespace::Org {
+        if let Some(v) = state.config.platform_credential_for(&path.name, url) {
+            return Ok(Some(v.to_string()));
+        }
+    } else if !gw.platform_only
         && let Some(version) = scope.get_current_secret_value(&path).await?
     {
         let key = state.config.keyring()?;
@@ -99,13 +108,6 @@ async fn gateway_value(
         return String::from_utf8(decrypted)
             .map(Some)
             .map_err(|_| AppError::Internal("mcp gateway secret is not valid utf-8".into()));
-    }
-    // The platform stands in for an org default, never for a user's own
-    // secret — same rule as the HTTP path (`action_caller`).
-    if path.ns == SecretNamespace::Org
-        && let Some(v) = state.config.platform_credential_for(&path.name, url)
-    {
-        return Ok(Some(v.to_string()));
     }
     if gw.optional {
         return Ok(None);

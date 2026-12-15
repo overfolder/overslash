@@ -60,6 +60,9 @@ x-overslash-mcp:
   auth:
     kind: bearer
     generate: true
+    # Deleting an instance closes its session upstream (unlinks the phone,
+    # wipes its data) instead of leaving it to the gateway's idle sweep.
+    release_tool: session_close
     gateway:
       header: X-Gateway-Key
       default_secret_name: whatsapp_gateway_key

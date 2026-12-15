@@ -405,6 +405,23 @@ pub async fn resolve_credential_values(
                     )));
                 }
             };
+            let last = candidates.last().expect("at least one candidate");
+            let secret_name = last.name.as_str();
+            // A ref the resolver admitted to the platform rung (`platform_gate`)
+            // is on the platform's own gateway, which has exactly one key: the
+            // platform's. A vault copy of the name cannot be right there, and
+            // must not travel to a host its owner did not choose — so the
+            // platform key comes first, re-checked against the host here, on
+            // every send.
+            if last.ns == SecretNamespace::Org
+                && secret_ref.platform.is_some()
+                && let Some(platform) = state
+                    .config
+                    .platform_credential_for(secret_name, &action_req.url)
+            {
+                slot_values.insert(slot.to_string(), platform.to_string());
+                continue;
+            }
             let mut found = None;
             for path in &candidates {
                 if let Some(v) = scope.get_current_secret_value(path).await? {
@@ -412,30 +429,9 @@ pub async fn resolve_credential_values(
                     break;
                 }
             }
-            let last = candidates.last().expect("at least one candidate");
-            let secret_name = last.name.as_str();
             let Some(version) = found else {
-                // Nothing in the vault. One rung below it sits the platform
-                // itself, for the services the platform hosts (D39) — the
-                // shared Mailbox Gateway's key, which no org should have to
-                // store. Bound to both the secret name and the host: the URL
-                // is re-checked here, not just at resolve time, so an approval
-                // created against the platform gateway and replayed after the
-                // instance was repointed elsewhere cannot carry the key out.
-                //
-                // Only for the org vault: the platform stands in for an org
-                // default, never for a user's own secret.
-                if let Some(platform) = (last.ns == SecretNamespace::Org)
-                    .then(|| {
-                        state
-                            .config
-                            .platform_credential_for(secret_name, &action_req.url)
-                    })
-                    .flatten()
-                {
-                    slot_values.insert(slot.to_string(), platform.to_string());
-                    continue;
-                }
+                // Nothing in the vault, and the platform rung (above) was not
+                // admitted for this ref or not pinned to this host.
                 return Err(AppError::CredentialMissing {
                     service: service_key.map(str::to_string),
                     secret_name: secret_name.to_string(),

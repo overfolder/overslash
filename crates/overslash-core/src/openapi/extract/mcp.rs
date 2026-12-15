@@ -74,6 +74,27 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
                         return Err(errors);
                     }
                 };
+                let release_tool = match a.get("release_tool") {
+                    None => None,
+                    Some(Value::String(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                    Some(_) => {
+                        errors.push(ValidationIssue::new(
+                            "mcp_invalid",
+                            "x-overslash-mcp.auth.release_tool must be a non-empty string",
+                            "x-overslash-mcp.auth.release_tool",
+                        ));
+                        return Err(errors);
+                    }
+                };
+                if release_tool.is_some() && !generate {
+                    errors.push(ValidationIssue::new(
+                        "mcp_invalid",
+                        "x-overslash-mcp.auth.release_tool needs `generate: true`: only a \
+                         token Overslash minted has a session Overslash may close",
+                        "x-overslash-mcp.auth.release_tool",
+                    ));
+                    return Err(errors);
+                }
                 let gateway = match a.get("gateway") {
                     None => None,
                     Some(g) => match parse_gateway(g) {
@@ -87,6 +108,7 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
                 McpAuth::Bearer {
                     secret_name,
                     generate,
+                    release_tool,
                     gateway,
                 }
             }
@@ -236,6 +258,7 @@ fn parse_gateway(v: &Value) -> Result<McpGateway, ValidationIssue> {
         default_secret_name: default_secret_name.to_string(),
         optional,
         platform_only: false,
+        platform: None,
     })
 }
 
@@ -790,6 +813,7 @@ mod auth_tests {
         let s = spec(json!({
             "kind": "bearer",
             "generate": true,
+            "release_tool": "session_close",
             "gateway": {
                 "header": "X-Gateway-Key",
                 "default_secret_name": "whatsapp_gateway_key",
@@ -802,11 +826,13 @@ mod auth_tests {
             McpAuth::Bearer {
                 secret_name: None,
                 generate: true,
+                release_tool: Some("session_close".into()),
                 gateway: Some(McpGateway {
                     header: "X-Gateway-Key".into(),
                     default_secret_name: "whatsapp_gateway_key".into(),
                     optional: true,
                     platform_only: false,
+                    platform: None,
                 }),
             }
         );
@@ -842,6 +868,32 @@ mod auth_tests {
                 "accepted {gw}"
             );
         }
+    }
+
+    #[test]
+    fn release_tool_needs_generate() {
+        assert!(spec(json!({ "kind": "bearer", "release_tool": "session_close" })).is_err());
+        assert!(spec(json!({ "kind": "bearer", "generate": true, "release_tool": 7 })).is_err());
+        assert!(spec(json!({ "kind": "bearer", "generate": true, "release_tool": " " })).is_err());
+    }
+
+    #[test]
+    fn authored_platform_is_ignored() {
+        let s = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "X-Key", "default_secret_name": "k", "platform": "whatsapp" }
+        }))
+        .unwrap();
+        let McpAuth::Bearer {
+            gateway: Some(g), ..
+        } = s.auth
+        else {
+            panic!()
+        };
+        assert_eq!(
+            g.platform, None,
+            "only the resolver may admit the platform rung"
+        );
     }
 
     #[test]

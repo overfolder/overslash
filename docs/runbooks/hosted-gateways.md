@@ -9,7 +9,7 @@ on Cloud Run and fronted by the API. Every request carries two keys:
 
 | Header | Scope | Source |
 |---|---|---|
-| `X-Gateway-Key` | per deployment (one per gateway) | owner vault → org vault → platform credential pinned to the gateway's host |
+| `X-Gateway-Key` | per deployment (one per gateway) | the platform credential, released only for the shipped template (or a layer derived from it) on its own URL (`platform_gate`) |
 | `Authorization: Bearer` | per service instance | minted by Overslash at instance creation (`auth.generate`), kept in the owner's vault |
 
 The gateway refuses anything without its key, then uses the bearer token to
@@ -40,6 +40,19 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
   entry's `domain`, so the template URL and the pinned host cannot drift.
 - `max_instances = 1` by default. Raise it only for a runtime that leases each
   session to one replica.
+- `memory = 1Gi` by default: media is cached on the instance's in-memory disk
+  even with Postgres. Size it against `MEDIA_MAX_BYTES` × active sessions.
+- The root module refuses a `whatsapp` entry without `env_secrets.DATABASE_URL`
+  (SQLite on Cloud Run loses every session on restart) or without
+  `env.SESSION_IDLE_TTL`.
+- Rolling deploys: the runtime allows one process per store and Cloud Run
+  starts the new revision before stopping the old one. Set `LOCK_WAIT` (from
+  the whatsapp-mcp-docker release carrying #83) so the new revision serves
+  `/healthz`, waits for the lock and takes over when the old one stops;
+  without it the new revision exits and the deploy fails.
+- `OPERATOR_KEY` (from the release carrying whatsapp-mcp-docker#84) puts
+  `GET`/`DELETE /sessions` behind a second key the API never holds. Create the
+  GSM secret by hand; only operators read it.
 
 ```hcl
 hosted_mcp_gateways = {
@@ -47,10 +60,15 @@ hosted_mcp_gateways = {
     domain = "whatsapp-mcp.dev.overslash.com"
     image  = "angelmanuel/whatsapp-mcp@sha256:<0.9.x digest>"
     env = {
-      SESSION_IDLE_TTL = "720h" # optional; unset = never clean up
+      SESSION_IDLE_TTL = "720h"       # required by the root module
+      MAX_SESSIONS     = "200"        # default 20 is a single-user figure
+      MEDIA_MAX_BYTES  = "104857600"  # media sits on the in-memory disk
+      MEDIA_TTL        = "24h"
+      LOCK_WAIT        = "2m"         # whatsapp-mcp-docker#83: rolling deploys
     }
     env_secrets = {
-      DATABASE_URL = "overslash-dev-whatsapp-gateway-db-url"
+      DATABASE_URL = "overslash-dev-whatsapp-gateway-db-url"  # required by the root module
+      OPERATOR_KEY = "overslash-dev-whatsapp-gateway-operator-key" # whatsapp-mcp-docker#84
     }
   }
 }
@@ -76,7 +94,8 @@ it only knows sessions created through that admin API.
   that long. Unpaired sessions count from creation.
 - The `session_close` tool (`risk: delete` in `services/whatsapp.yaml`) lets a
   tenant unlink its phone and delete its data; the next call starts a fresh
-  unpaired session under the same token.
+  unpaired session under the same token. Overslash also calls it
+  (`auth.release_tool`) when the instance is deleted.
 - Operators: `GET /sessions` and `DELETE /sessions/{id}`, both behind the
   gateway key. `ADMIN_TOKEN` is gone; setting it stops startup.
 
@@ -85,8 +104,10 @@ it only knows sessions created through that admin API.
 ```bash
 KEY=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-key)
 URL=https://whatsapp-mcp.dev.overslash.com
-curl -s -o /dev/null -w '%{http_code}\n' $URL/sessions                 # 401: no anonymous access
-curl -s -H "X-Gateway-Key: $KEY" $URL/sessions | jq '.sessions | length'
+OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
+curl -s -o /dev/null -w '%{http_code}\n' $URL/sessions                          # 401: no anonymous access
+curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key
+curl -s -H "X-Gateway-Key: $KEY" -H "Authorization: Bearer $OP" $URL/sessions | jq '.sessions | length'
 ```
 
 Then create a WhatsApp instance in the dashboard with no URL and call

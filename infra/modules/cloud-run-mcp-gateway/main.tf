@@ -8,9 +8,15 @@
 #   key, injected by the API's platform-credential rung and pinned to `domain`.
 #   The per-instance session token rides in `Authorization: Bearer` and picks
 #   the tenant.
-# - The container keeps no durable state. Sessions live in the runtime's own
-#   store (Postgres, object storage), configured through `env` and
-#   `env_secrets`. Cloud Run may replace an instance at any time.
+# - Durable state lives in the runtime's own store (Postgres, object storage),
+#   configured through `env` and `env_secrets`; the root module requires
+#   whatsapp's DATABASE_URL. Media is still cached on the instance's
+#   in-memory disk, so `memory` must cover MEDIA_MAX_BYTES across sessions.
+#   Cloud Run may replace an instance at any time.
+# - whatsapp-mcp-docker allows one process per store and exits if another
+#   holds it. Cloud Run starts a new revision before it stops the old one, so
+#   set LOCK_WAIT (whatsapp-mcp-docker ≥ the release with lock-wait) to let
+#   the new revision come up and take over once the old one is stopped.
 # - A paired session has to stay connected to receive messages, so CPU is
 #   always allocated, and by default exactly one instance runs. Two instances
 #   would both connect the same session until the runtime leases sessions
