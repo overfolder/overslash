@@ -557,6 +557,12 @@ async fn delete_service(
                 });
     }
 
+    // A gateway session opened with a token Overslash minted for this
+    // instance alone is closed upstream while the token still exists to name
+    // it (the template's `release_tool`). Best-effort: the delete stands.
+    let session_closed =
+        crate::routes::actions::close_minted_session(&state, &scope, &instance).await;
+
     let _ = scope
         .log_audit(AuditEntry {
             org_id: auth.org_id,
@@ -571,10 +577,15 @@ async fn delete_service(
                 "status": &instance.status,
                 "connection_id": conn_id,
                 "connection_deleted": connection_deleted,
+                "session_closed": session_closed,
             }),
             description: None,
             ip_address: ip.0.as_deref(),
         })
+        .await;
+
+    // A token Overslash minted for this instance alone goes with it.
+    platform_services::release_session_token(&scope, &instance, auth.identity_id, ip.0.as_deref())
         .await;
 
     // After the cascade, so a subscriber that refetches on this does not race

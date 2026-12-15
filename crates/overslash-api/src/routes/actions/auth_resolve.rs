@@ -359,7 +359,18 @@ pub(crate) async fn resolve_replay_auth_header(
         crate::services::group_ceiling::resolve_ceiling_user_id(scope, identity_id).await?;
 
     let resolved = if let Some(ref inst) = instance {
-        resolve_instance_auth(state, ext, scope, owner_identity_id, inst, &svc, &[], None).await?
+        resolve_instance_auth(
+            state,
+            ext,
+            scope,
+            owner_identity_id,
+            inst,
+            &svc,
+            &[],
+            None,
+            None,
+        )
+        .await?
     } else {
         resolve_service_auth(state, ext, scope, owner_identity_id, &svc, &[], None).await?
     };
@@ -374,8 +385,39 @@ pub(crate) async fn resolve_replay_auth_header(
 
 /// Resolve auth for a service instance. If the instance has a bound connection_id or secret_name,
 /// use that directly. Otherwise fall back to auto-resolve from the template's auth config.
+///
+/// `action` is the template action the request runs, `None` for the
+/// "service + HTTP verb" shape: only an action the shipped template itself
+/// declares keeps a ref's platform-credential admission (`platform_gate`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_instance_auth(
+    state: &AppState,
+    ext: &axum::http::Extensions,
+    scope: &OrgScope,
+    owner_identity_id: Uuid,
+    instance: &overslash_db::repos::service_instance::ServiceInstanceRow,
+    svc: &overslash_core::types::ServiceDefinition,
+    explicit_secrets: &[SecretRef],
+    return_url_hint: Option<&str>,
+    action: Option<&str>,
+) -> Result<ResolvedAuth, AppError> {
+    let mut resolved = resolve_instance_auth_any_action(
+        state,
+        ext,
+        scope,
+        owner_identity_id,
+        instance,
+        svc,
+        explicit_secrets,
+        return_url_hint,
+    )
+    .await?;
+    crate::services::platform_gate::retain_for_action(state, &mut resolved.secrets, action);
+    Ok(resolved)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_instance_auth_any_action(
     state: &AppState,
     ext: &axum::http::Extensions,
     scope: &OrgScope,
@@ -591,6 +633,9 @@ pub(crate) async fn resolve_instance_auth(
         // A scheme is emitted only when every slot it reads resolved; a
         // half-composed header would authenticate as nobody.
         let mut scheme_unresolved = false;
+        // Set when an org-source slot of this scheme was admitted to the
+        // platform credential rung (`platform_gate::admit`).
+        let mut ref_platform: Option<String> = None;
 
         for slot in &slots {
             let name = if let Some(bound) = instance.credentials.get(&slot.key) {
@@ -658,17 +703,23 @@ pub(crate) async fn resolve_instance_auth(
                                 break;
                             }
                         }
-                        if slot.optional
-                            && found.is_none()
-                            && platform_base
-                                .as_deref()
-                                .and_then(|base| {
-                                    state
-                                        .config
-                                        .platform_credential_for(&slot.default_secret_name, base)
-                                })
-                                .is_none()
-                        {
+                        // The platform rung opens only for the shipped
+                        // template the key is bound to, on that template's
+                        // own endpoint (`platform_gate`). The action check
+                        // happens in the caller, which knows the action.
+                        let platform = crate::services::platform_gate::admit(
+                            state,
+                            state.db(ext),
+                            instance,
+                            &slot.default_secret_name,
+                            platform_base.as_deref(),
+                            crate::routes::actions::service_resolve::effective_base,
+                        )
+                        .await?;
+                        if platform.is_some() {
+                            ref_platform = platform.clone();
+                        }
+                        if slot.optional && found.is_none() && platform.is_none() {
                             scheme_unresolved = true;
                             break;
                         }
@@ -681,14 +732,7 @@ pub(crate) async fn resolve_instance_auth(
                         // otherwise bind the owner's own copy, so a missing
                         // credential is reported there and the org vault is
                         // never read.
-                        let platform_host = platform_base
-                            .as_deref()
-                            .and_then(|base| {
-                                state
-                                    .config
-                                    .platform_credential_for(&slot.default_secret_name, base)
-                            })
-                            .is_some();
+                        let platform_host = platform.is_some();
                         let fallback = match (
                             gate.org_default(&slot.key, &slot.default_secret_name),
                             instance.owner_identity_id,
@@ -813,6 +857,7 @@ pub(crate) async fn resolve_instance_auth(
             template: template.clone(),
             bindings,
             config,
+            platform: ref_platform,
             ..Default::default()
         });
     }

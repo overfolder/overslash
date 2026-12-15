@@ -484,6 +484,63 @@ variable "template_vars" {
   default     = {}
 }
 
+# --- Platform-hosted MCP gateways (docs/design/hosted-runtimes.md, Phase 0) ---
+#
+# The shared multi-tenant WhatsApp / Telegram servers behind
+# `services/whatsapp.yaml` and `services/telegram.yaml`. Each entry deploys one
+# Cloud Run service, generates its gateway key, and wires the API: the
+# platform credential `<key>_gateway_key` pinned to `domain`, and the template
+# variable `<KEY>_MCP_URL = https://<domain>/mcp`. Leave an entry out and that
+# template stays "bring your own server", exactly as before.
+variable "hosted_mcp_gateways" {
+  description = "Hosted runtime key (`whatsapp`, `telegram`) → its platform-hosted gateway. See docs/runbooks/hosted-gateways.md."
+  type = map(object({
+    # Digest-pinned. Relative to the Docker Hub mirror unless `image_from_docker_hub = false`.
+    image                 = string
+    image_from_docker_hub = optional(bool, true)
+    domain                = string
+    port                  = optional(number, 8080)
+    probe_path            = optional(string, "/healthz")
+    key_env               = optional(string, "GATEWAY_KEY")
+    env                   = optional(map(string), {})
+    env_secrets           = optional(map(string), {})
+    cpu                   = optional(string, "1")
+    # Media is cached on the instance's in-memory disk even with Postgres;
+    # budget it here and cap it with env MEDIA_MAX_BYTES / MEDIA_TTL.
+    memory                = optional(string, "1Gi")
+    min_instances         = optional(number, 1)
+    max_instances         = optional(number, 1)
+    concurrency           = optional(number, 40)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.hosted_mcp_gateways) : contains(["whatsapp", "telegram"], k)])
+    error_message = "hosted_mcp_gateways keys must be hosted runtimes a shipped template reads: whatsapp, telegram."
+  }
+
+  validation {
+    condition     = alltrue([for g in values(var.hosted_mcp_gateways) : can(regex("@sha256:[0-9a-f]{64}$", g.image))])
+    error_message = "Every hosted_mcp_gateways image must be digest-pinned (…@sha256:<64 hex chars>)."
+  }
+
+  # whatsapp-mcp-docker keeps device keys and the session registry in SQLite
+  # under /data without DATABASE_URL, and Cloud Run's disk is wiped on every
+  # restart: every tenant would re-pair after each deploy.
+  validation {
+    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env_secrets, {})), "DATABASE_URL")
+    error_message = "hosted_mcp_gateways.whatsapp needs env_secrets.DATABASE_URL: without Postgres every session is lost on restart."
+  }
+
+  # Deleted instances close their session (`release_tool`), but a token that
+  # is never used again (an abandoned pairing) only goes away through the
+  # gateway's own sweep; unset, it holds a MAX_SESSIONS slot forever.
+  validation {
+    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
+    error_message = "hosted_mcp_gateways.whatsapp needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
+  }
+}
+
 variable "overfwd_cpu" {
   description = "Cloud Run CPU for overfwd. Keep at 1: below one vCPU Cloud Run pins concurrency to 1."
   type        = string
