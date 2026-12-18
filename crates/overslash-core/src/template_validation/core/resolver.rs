@@ -654,6 +654,7 @@ mod tests {
             subactions: None,
             subaction_of: None,
             additional_properties: false,
+            sensitive: false,
             success: None,
             wait_mode: None,
             handoff_after_ms: None,

@@ -34,11 +34,13 @@ mod auth_modes;
 mod mcp;
 mod params;
 mod schemes;
+mod sensitive;
 mod shape;
 mod staged_upload;
 mod subactions;
 
 pub use mcp::overlay_discovered_tools;
+pub(in crate::openapi) use sensitive::parse_sensitive;
 
 pub(super) use actions::{extract_http_action, extract_platform_action};
 pub(super) use auth::{CompiledCredentials, extract_auth};

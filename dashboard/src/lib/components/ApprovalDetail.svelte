@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import IdentityPath from './IdentityPath.svelte';
 	import RiskBadge from './approval/RiskBadge.svelte';
+	import SensitiveBadge from './approval/SensitiveBadge.svelte';
 	import ServiceTile from './approval/ServiceTile.svelte';
 	import RememberControl from './approval/RememberControl.svelte';
 	import AllowSplit from './approval/AllowSplit.svelte';
@@ -233,6 +234,7 @@
 				<h2 class="aq-dtitle">
 					{current.action_summary}
 					<RiskBadge risk={current.risk} />
+					{#if current.tags?.includes('sensitive:true')}<SensitiveBadge />{/if}
 				</h2>
 				<div class="aq-dsub">
 					<span class="mono">{targetArg}</span><span>·</span>

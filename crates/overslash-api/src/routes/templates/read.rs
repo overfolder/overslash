@@ -344,6 +344,7 @@ pub(super) async fn get_template_action(
         description: action.description.clone(),
         summary: action.summary.clone(),
         risk: action.risk,
+        sensitive: action.sensitive,
         params: action.params.clone(),
         scope_param: action.scope_param.refs().to_vec(),
         additional_properties: action.additional_properties,

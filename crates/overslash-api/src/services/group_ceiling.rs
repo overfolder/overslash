@@ -168,6 +168,7 @@ pub async fn load_ceiling(
             // narrows to `read`, and auto-approval switches off entirely.
             access_level: AccessLevel::parse(&g.access_level).unwrap_or(AccessLevel::Read),
             auto_approve_level: AccessLevel::parse_auto(&g.auto_approve_level).flatten(),
+            auto_approve_sensitive: g.auto_approve_sensitive,
         })
         .collect();
 
@@ -176,15 +177,40 @@ pub async fn load_ceiling(
 
 /// Check if a request is within the group ceiling.
 /// Returns `GroupCeilingResult::NoGroups` if no groups are assigned (permissive).
+///
+/// `sensitive` is the action's `x-overslash-sensitive`; it only ever withholds
+/// the auto-approve bypass, never the ceiling.
 pub fn check_ceiling(
     ceiling: &ResolvedCeiling,
     service_name: &str,
     risk: Risk,
+    sensitive: bool,
 ) -> GroupCeilingResult {
     if !ceiling.has_groups {
         return GroupCeilingResult::NoGroups;
     }
-    check_group_ceiling(service_name, risk, &ceiling.grants, true)
+    check_group_ceiling(service_name, risk, sensitive, &ceiling.grants, true)
+}
+
+/// Did sensitivity alone withhold the auto-approve bypass? True when the call
+/// is sensitive, was not auto-approved, and *would* have been had it not been
+/// sensitive. Feeds the `reason: "sensitive"` on a gated call, so the agent
+/// and the approver can tell why a read that is normally free asked a human.
+pub fn held_for_sensitivity(
+    ceiling: &ResolvedCeiling,
+    service_name: &str,
+    risk: Risk,
+    sensitive: bool,
+    auto_approved: bool,
+) -> bool {
+    sensitive
+        && !auto_approved
+        && matches!(
+            check_ceiling(ceiling, service_name, risk, false),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: true
+            }
+        )
 }
 
 // ── Auto-approve level (D53) ─────────────────────────────────────────
@@ -239,6 +265,25 @@ pub fn bound_auto_approve(
     }
 }
 
+/// Bound `auto_approve_sensitive` by the (already bounded) auto-approve level.
+///
+/// The flag widens an existing bypass to sensitive actions, so it means
+/// nothing without one: an explicit `true` alongside `none` is a 400, for the
+/// same reason an explicit overshoot of the ceiling is. `None` passes through
+/// as "leave it alone"; the patch path's SQL clamps a stored `true` off when
+/// the level is lowered to `none` underneath it.
+pub fn bound_auto_approve_sensitive(
+    level: Option<AccessLevel>,
+    requested: Option<bool>,
+) -> Result<Option<bool>, crate::error::AppError> {
+    if requested == Some(true) && level.is_none() {
+        return Err(crate::error::AppError::BadRequest(
+            "auto_approve_sensitive requires an auto_approve_level other than 'none'".into(),
+        ));
+    }
+    Ok(requested)
+}
+
 /// Map the DB's ceiling `CHECK` to a 400. Callers clamp before writing, so
 /// this only fires if that logic ever drifts — defense in depth, not the
 /// primary path.
@@ -249,6 +294,13 @@ pub fn map_grant_constraint(e: sqlx::Error) -> crate::error::AppError {
                 || db_err.constraint() == Some("group_grants_auto_approve_level_valid") =>
         {
             crate::error::AppError::BadRequest("auto_approve_level exceeds access_level".into())
+        }
+        sqlx::Error::Database(db_err)
+            if db_err.constraint() == Some("group_grants_auto_approve_sensitive_needs_level") =>
+        {
+            crate::error::AppError::BadRequest(
+                "auto_approve_sensitive requires an auto_approve_level other than 'none'".into(),
+            )
         }
         _ => crate::error::AppError::Database(e),
     }

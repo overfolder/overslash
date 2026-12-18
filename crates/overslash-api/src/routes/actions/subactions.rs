@@ -510,6 +510,7 @@ mod tests {
                 http_verb: None,
             }),
             risk: Some(Risk::Write.into()),
+            sensitive: false,
             raw_method: String::new(),
             raw_url: String::new(),
             needs_gate: true,

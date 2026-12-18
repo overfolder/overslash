@@ -63,6 +63,9 @@ pub(super) async fn enforce_permission_chain(
     effective: Risk,
     needs_gate: bool,
     skip_layer2: bool,
+    // True when sensitivity alone withheld the auto-approve bypass; surfaced
+    // as `reason: "sensitive"` on the pending envelope.
+    held_sensitive: bool,
     // How the caller asked for this call to run. Passed in already validated
     // rather than re-derived from `req` here, so the mode that drives the
     // refusals in `flags::validate_request` and the one stamped on the approval
@@ -327,6 +330,7 @@ pub(super) async fn enforce_permission_chain(
                             } else {
                                 "call_pending"
                             },
+                            reason: held_sensitive.then_some("sensitive"),
                             // The merged (SQL-classified) risk when the shape
                             // declares one; verb/http shapes keep the "med"
                             // default risk_class(None) has always produced.

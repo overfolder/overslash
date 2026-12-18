@@ -138,6 +138,10 @@ pub struct CreateServiceGroupGrant {
     /// Ignored when `auto_approve_level` is present.
     #[serde(default)]
     pub auto_approve_reads: Option<bool>,
+    /// Whether the auto-approve level also covers `x-overslash-sensitive`
+    /// actions. Defaults to `false`; `true` needs a level other than `none`.
+    #[serde(default)]
+    pub auto_approve_sensitive: Option<bool>,
 }
 
 fn default_status() -> String {
@@ -272,6 +276,8 @@ pub struct ServiceGroupRef {
     pub auto_approve_level: String,
     /// DEPRECATED — `auto_approve_level != "none"`.
     pub auto_approve_reads: bool,
+    /// Whether the level also covers `x-overslash-sensitive` actions.
+    pub auto_approve_sensitive: bool,
 }
 
 impl From<ServiceGroupRow> for ServiceGroupRef {
@@ -284,6 +290,7 @@ impl From<ServiceGroupRow> for ServiceGroupRef {
             access_level: r.access_level,
             auto_approve_level: r.auto_approve_level,
             auto_approve_reads: r.auto_approve_reads,
+            auto_approve_sensitive: r.auto_approve_sensitive,
         }
     }
 }

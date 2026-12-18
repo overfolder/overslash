@@ -35,6 +35,9 @@ pub struct GroupGrantRow {
     /// `"none" | "read" | "write" | "admin"` — how far up the ladder actions
     /// skip Layer 2. Bounded by `access_level` (DB `CHECK`).
     pub auto_approve_level: String,
+    /// Whether the auto-approve level also covers actions marked
+    /// `x-overslash-sensitive`. Only `true` alongside a level (DB `CHECK`).
+    pub auto_approve_sensitive: bool,
     pub created_at: OffsetDateTime,
 }
 
@@ -51,6 +54,9 @@ pub struct GroupGrantDetailRow {
     /// `"none" | "read" | "write" | "admin"` — how far up the ladder actions
     /// skip Layer 2. Bounded by `access_level` (DB `CHECK`).
     pub auto_approve_level: String,
+    /// Whether the auto-approve level also covers actions marked
+    /// `x-overslash-sensitive`. Only `true` alongside a level (DB `CHECK`).
+    pub auto_approve_sensitive: bool,
     pub created_at: OffsetDateTime,
 }
 
@@ -72,6 +78,9 @@ pub struct ServiceGroupRow {
     /// `"none" | "read" | "write" | "admin"` — how far up the ladder actions
     /// skip Layer 2. Bounded by `access_level` (DB `CHECK`).
     pub auto_approve_level: String,
+    /// Whether the auto-approve level also covers actions marked
+    /// `x-overslash-sensitive`. Only `true` alongside a level (DB `CHECK`).
+    pub auto_approve_sensitive: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -94,6 +103,9 @@ pub struct UserCeilingGrantRow {
     /// `"none" | "read" | "write" | "admin"` — how far up the ladder actions
     /// skip Layer 2. Bounded by `access_level` (DB `CHECK`).
     pub auto_approve_level: String,
+    /// Whether the auto-approve level also covers actions marked
+    /// `x-overslash-sensitive`. Only `true` alongside a level (DB `CHECK`).
+    pub auto_approve_sensitive: bool,
 }
 
 /// Aggregated ceiling data for a user.
@@ -190,23 +202,26 @@ pub(crate) async fn add_grant(
     service_instance_id: Uuid,
     access_level: &str,
     auto_approve_level: &str,
+    auto_approve_sensitive: bool,
 ) -> Result<Option<GroupGrantRow>, sqlx::Error> {
     // `auto_approve_reads` is written from the level so the deprecated column
     // stays coherent for anything still reading it; the level is the truth.
     sqlx::query_as!(
         GroupGrantRow,
         "INSERT INTO group_grants
-             (group_id, service_instance_id, access_level, auto_approve_reads, auto_approve_level)
-         SELECT $1, $2, $3, $4::text <> 'none', $4
+             (group_id, service_instance_id, access_level, auto_approve_reads,
+              auto_approve_level, auto_approve_sensitive)
+         SELECT $1, $2, $3, $4::text <> 'none', $4, $6
          WHERE EXISTS (SELECT 1 FROM groups WHERE id = $1 AND org_id = $5)
            AND EXISTS (SELECT 1 FROM service_instances WHERE id = $2 AND org_id = $5)
          RETURNING id, group_id, service_instance_id, access_level,
-                   auto_approve_reads, auto_approve_level, created_at",
+                   auto_approve_reads, auto_approve_level, auto_approve_sensitive, created_at",
         group_id,
         service_instance_id,
         access_level,
         auto_approve_level,
         org_id,
+        auto_approve_sensitive,
     )
     .fetch_optional(pool)
     .await
@@ -222,7 +237,7 @@ pub(crate) async fn list_grants(
         "SELECT gg.id, gg.group_id, gg.service_instance_id,
                 si.name AS service_name,
                 gg.access_level, gg.auto_approve_reads, gg.auto_approve_level,
-                gg.created_at
+                gg.auto_approve_sensitive, gg.created_at
          FROM group_grants gg
          JOIN service_instances si ON si.id = gg.service_instance_id
          JOIN groups g ON g.id = gg.group_id
@@ -252,7 +267,8 @@ pub(crate) async fn list_groups_for_service(
                 g.system_kind,
                 gg.access_level,
                 gg.auto_approve_reads,
-                gg.auto_approve_level
+                gg.auto_approve_level,
+                gg.auto_approve_sensitive
          FROM group_grants gg
          JOIN groups g ON g.id = gg.group_id
          JOIN service_instances si ON si.id = gg.service_instance_id
@@ -287,7 +303,8 @@ pub(crate) async fn list_groups_for_services(
                 g.system_kind,
                 gg.access_level,
                 gg.auto_approve_reads,
-                gg.auto_approve_level
+                gg.auto_approve_level,
+                gg.auto_approve_sensitive
          FROM group_grants gg
          JOIN groups g ON g.id = gg.group_id
          JOIN service_instances si ON si.id = gg.service_instance_id
@@ -334,7 +351,8 @@ pub(crate) async fn get_grant(
     sqlx::query_as!(
         GroupGrantRow,
         "SELECT gg.id, gg.group_id, gg.service_instance_id, gg.access_level,
-                gg.auto_approve_reads, gg.auto_approve_level, gg.created_at
+                gg.auto_approve_reads, gg.auto_approve_level, gg.auto_approve_sensitive,
+                gg.created_at
          FROM group_grants gg
          JOIN groups g ON g.id = gg.group_id
          WHERE gg.id = $1 AND gg.group_id = $2 AND g.org_id = $3",
@@ -356,22 +374,29 @@ pub(crate) async fn update_grant(
     group_id: Uuid,
     access_level: Option<&str>,
     auto_approve_level: Option<&str>,
+    auto_approve_sensitive: Option<bool>,
 ) -> Result<Option<GroupGrantRow>, sqlx::Error> {
+    // `auto_approve_sensitive` is clamped off whenever the resulting level is
+    // `'none'`: switching auto-approval off switches its sensitive half off
+    // with it, the same silent downward clamp the level gets from the ceiling.
     sqlx::query_as!(
         GroupGrantRow,
         "UPDATE group_grants
-            SET access_level       = COALESCE($4, access_level),
-                auto_approve_level = COALESCE($5, auto_approve_level),
-                auto_approve_reads = COALESCE($5::text, auto_approve_level) <> 'none'
+            SET access_level           = COALESCE($4, access_level),
+                auto_approve_level     = COALESCE($5, auto_approve_level),
+                auto_approve_reads     = COALESCE($5::text, auto_approve_level) <> 'none',
+                auto_approve_sensitive = COALESCE($6, auto_approve_sensitive)
+                                         AND COALESCE($5::text, auto_approve_level) <> 'none'
           WHERE id = $1 AND group_id = $2
             AND EXISTS (SELECT 1 FROM groups WHERE id = $2 AND org_id = $3)
         RETURNING id, group_id, service_instance_id, access_level,
-                  auto_approve_reads, auto_approve_level, created_at",
+                  auto_approve_reads, auto_approve_level, auto_approve_sensitive, created_at",
         grant_id,
         group_id,
         org_id,
         access_level,
         auto_approve_level,
+        auto_approve_sensitive,
     )
     .fetch_optional(pool)
     .await
@@ -660,7 +685,7 @@ pub(crate) async fn get_ceiling_for_user(
         UserCeilingGrantRow,
         "SELECT gg.service_instance_id, si.name AS service_name,
                 si.template_key, gg.access_level, gg.auto_approve_reads,
-                gg.auto_approve_level
+                gg.auto_approve_level, gg.auto_approve_sensitive
          FROM group_grants gg
          JOIN effective_identity_groups ig ON ig.group_id = gg.group_id
          JOIN identities i ON i.id = ig.identity_id

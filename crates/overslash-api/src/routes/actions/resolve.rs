@@ -13,6 +13,7 @@ use overslash_db::scopes::OrgScope;
 use crate::{AppState, error::AppError, extractors::AuthContext, services::platform_connections};
 use overslash_core::types::{ActionRequest, ParamLocation, ResolvedActionRequest, Runtime};
 
+use super::dto::json_string_params;
 use super::errors::update_service_call;
 use super::*;
 use super::{
@@ -165,6 +166,8 @@ pub(super) async fn resolve_request(
 
         // Read before `resolved_auth` is consumed field-by-field below.
         let oauth_injected = resolved_auth.oauth_injected;
+        // Before `raw_method` / `url` move into the request below.
+        let sensitive = verb_sensitive(&state.registry, &svc, service_key, &raw_method, &url);
 
         return Ok((
             ResolvedActionRequest {
@@ -191,6 +194,8 @@ pub(super) async fn resolve_request(
                     }),
                 }),
                 risk: None,
+                // Matched back onto the template: see `resolve_action_metadata`.
+                sensitive,
                 disclose: Vec::new(),
                 redact: Vec::new(),
                 json_string_params: Default::default(),
@@ -394,6 +399,7 @@ pub(super) async fn resolve_request(
                         http_verb: None,
                     }),
                     risk: Some(action.risk),
+                    sensitive: action.sensitive,
                     disclose: action.disclose.clone(),
                     redact: action.redact.clone(),
                     json_string_params: json_string_params(action),
@@ -466,6 +472,7 @@ pub(super) async fn resolve_request(
                         http_verb: None,
                     }),
                     risk: Some(action.risk),
+                    sensitive: action.sensitive,
                     disclose: Vec::new(),
                     redact: Vec::new(),
                     json_string_params: Default::default(),
@@ -952,6 +959,7 @@ pub(super) async fn resolve_request(
                     http_verb: None,
                 }),
                 risk: Some(action_risk),
+                sensitive: action.sensitive,
                 disclose: action.disclose.clone(),
                 redact: action.redact.clone(),
                 json_string_params: json_string_params(action),
@@ -980,18 +988,4 @@ pub(super) async fn resolve_request(
     Err(AppError::BadRequest(
         "request must include 'service' plus either 'action' or ('method' + 'url'/'path')".into(),
     ))
-}
-
-/// The names of an action's params whose wire value is a serialized JSON
-/// document. Threaded onto [`ResolvedMeta`] so `apply_redactions` can descend
-/// into one without ever guessing that a string happens to hold JSON.
-fn json_string_params(
-    action: &overslash_core::types::ServiceAction,
-) -> std::collections::BTreeSet<String> {
-    action
-        .params
-        .iter()
-        .filter(|(_, p)| p.is_json_string())
-        .map(|(name, _)| name.clone())
-        .collect()
 }

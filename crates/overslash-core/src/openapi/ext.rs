@@ -65,6 +65,9 @@ pub enum Ext {
     AdditionalProperties,
     // `info` and HTTP operations only — a jq predicate on the response body.
     Success,
+    // `info` (service-wide default) *and* operations / MCP tools, folded like
+    // `AdditionalProperties` — the action exposes private data.
+    Sensitive,
     // Operations, MCP tools, platform actions
     Risk,
     ScopeParam,
@@ -115,6 +118,7 @@ impl Ext {
             Ext::DefaultTimeoutMs => "x-overslash-default_timeout_ms",
             Ext::AdditionalProperties => "x-overslash-additional-properties",
             Ext::Success => "x-overslash-success",
+            Ext::Sensitive => "x-overslash-sensitive",
             Ext::Risk => "x-overslash-risk",
             Ext::ScopeParam => "x-overslash-scope_param",
             Ext::Disclose => "x-overslash-disclose",
@@ -177,6 +181,7 @@ pub(super) const ALL: &[Ext] = &[
     Ext::DefaultTimeoutMs,
     Ext::AdditionalProperties,
     Ext::Success,
+    Ext::Sensitive,
     Ext::Risk,
     Ext::ScopeParam,
     Ext::Disclose,
@@ -343,6 +348,19 @@ pub(super) const READS: &[(Ext, &[Pos])] = &[
     // MCP tool already reports failure in-band through `isError`, and a
     // platform action answers from this process with a status it chose.
     (Ext::Success, &[Pos::Info, Pos::Operation]),
+    // compile/mod.rs (the `info` default) · actions.rs · mcp.rs (the
+    // per-action override, nearest wins). Not on a platform action: those are
+    // gateway-owned calls with nothing private to read. `McpToolDiscovered`
+    // for the `AdditionalProperties` reason — `lower_mcp_tool` is shared.
+    (
+        Ext::Sensitive,
+        &[
+            Pos::Info,
+            Pos::Operation,
+            Pos::McpTool,
+            Pos::McpToolDiscovered,
+        ],
+    ),
     // actions.rs:85,184 · mcp.rs:268
     (
         Ext::Risk,
@@ -568,7 +586,7 @@ mod tests {
     fn every_variant_is_in_all() {
         // `ALL` drives name resolution and did-you-mean suggestions, so a
         // variant missing from it is invisible to the lint.
-        assert_eq!(ALL.len(), 39, "ALL has drifted from the enum");
+        assert_eq!(ALL.len(), 40, "ALL has drifted from the enum");
         let mut keys: Vec<&str> = ALL.iter().map(|e| e.key()).collect();
         keys.sort_unstable();
         let before = keys.len();

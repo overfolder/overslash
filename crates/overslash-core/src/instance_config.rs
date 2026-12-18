@@ -145,6 +145,7 @@ mod tests {
             subactions: None,
             subaction_of: None,
             additional_properties: false,
+            sensitive: false,
             success: None,
             wait_mode: None,
             handoff_after_ms: None,
@@ -178,6 +179,7 @@ mod tests {
         ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             config: Vec::new(),
             key: "t".into(),

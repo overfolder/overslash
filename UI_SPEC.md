@@ -732,6 +732,8 @@ Grants use the `{service}:{action}:{arg}` format, where the arg is a value or a 
 - Choosing `write` or `admin` shows an inline caution line under the select (*"Agents in this group run writes on this service with no approval prompt."*). No confirm modal — the warning is the guardrail.
 - Lowering **Access level** clamps **Auto-approve** down server-side, so both cells are refreshed from the PATCH response rather than patched locally.
 - Defaults to `none` on a new grant; `read` on the auto-created Myself grant.
+- A separate **Sensitive** column, next to Auto-approve, holds a toggle for `auto_approve_sensitive` (D-NEXT), using the same switch as the rest of the dashboard. Every add-grant row has a Sensitive field next to Auto-approve too, including the create-service wizard's group picker. Disabled and off while the level is `none` — it only widens an existing auto-approval. Its hover names the service's sensitive actions when the page knows them. On, it shows its own caution line (*"Agents read private data on this service with no approval prompt."*). Off by default, Myself included. Read-only viewers see `yes`/`no` in the column.
+- Action lists (service detail) mark sensitive actions with an amber **sensitive** pill, and an approval for one carries a **Sensitive** badge beside its risk badge.
 
 - **"Everyone"** group is always present, cannot be deleted, all users are implicit members
 

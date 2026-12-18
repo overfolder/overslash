@@ -289,6 +289,7 @@ x-overslash-mcp:
 
     - name: get_poll_results
       risk: read
+      sensitive: true
       scope_param: chat_jid
       description: >-
         Read the tally of the poll {message_id} in {chat_jid}: per-option vote
@@ -311,6 +312,7 @@ x-overslash-mcp:
     # ── contacts ──
     - name: search_contacts
       risk: read
+      sensitive: true
       # WhatsApp is the corpus's one `page` upstream: an ordinal the caller
       # increments, not a cursor it echoes. `page` already declares
       # `default: 0`, and that default is the whole reason the gateway can ask
@@ -350,9 +352,7 @@ x-overslash-mcp:
 
     - name: list_all_contacts
       risk: read
-      test:
-        params:
-          limit: 1
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -378,6 +378,7 @@ x-overslash-mcp:
 
     - name: get_contact_details
       risk: read
+      sensitive: true
       scope_param: jid
       description: >-
         Fetch full details for the contact at {jid} — cache + live USync:
@@ -424,6 +425,7 @@ x-overslash-mcp:
 
     - name: get_group_info
       risk: read
+      sensitive: true
       scope_param: group_jid
       description: "Fetch authoritative group metadata for {group_jid} (name, topic, participants, flags)"
       input_schema:
@@ -442,6 +444,7 @@ x-overslash-mcp:
     # `[RAW]` power-user fallbacks.
     - name: list_conversations
       risk: read
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -495,6 +498,7 @@ x-overslash-mcp:
 
     - name: get_conversation
       risk: read
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -551,6 +555,7 @@ x-overslash-mcp:
     # off-origin rather than sending this service's credential elsewhere.
     - name: download_media
       risk: read
+      sensitive: true
       scope_param: chat_jid
       description: >-
         download_media(chat_jid, message_id): fetch the bytes of a media message
@@ -805,6 +810,7 @@ x-overslash-mcp:
     # ── chats (read-side, cache-backed) — [RAW] power-user fallbacks ──
     - name: list_chats
       risk: read
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -859,6 +865,7 @@ x-overslash-mcp:
 
     - name: get_chat
       risk: read
+      sensitive: true
       scope_param: chat_jid
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
@@ -881,6 +888,7 @@ x-overslash-mcp:
 
     - name: list_messages
       risk: read
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -936,6 +944,7 @@ x-overslash-mcp:
 
     - name: get_message_context
       risk: read
+      sensitive: true
       scope_param: message_id
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
@@ -969,6 +978,7 @@ x-overslash-mcp:
 
     - name: get_direct_chat_by_contact
       risk: read
+      sensitive: true
       scope_param: contact_jid
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
@@ -993,6 +1003,7 @@ x-overslash-mcp:
 
     - name: get_contact_chats
       risk: read
+      sensitive: true
       # Same shape as search_contacts — see the comment there.
       pagination:
         page_size:
@@ -1037,6 +1048,7 @@ x-overslash-mcp:
 
     - name: get_last_interaction
       risk: read
+      sensitive: true
       scope_param: contact_jid
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
@@ -1296,6 +1308,10 @@ x-overslash-mcp:
     # ── cache diagnostics / control ──
     - name: cache_sync_status
       risk: read
+      # The credential probe. Not `list_all_contacts`, which it used to be:
+      # contacts are sensitive, and a sensitive action always asks a human,
+      # so it could never answer a probe unattended.
+      test: {}
       description: "Diagnostic snapshot of the local cache (chat/message/contact counts, last ingested event, sync run state)"
       input_schema:
         type: object

@@ -269,6 +269,7 @@ export async function seedGroup(session, input) {
  *   serviceInstanceId: string,
  *   accessLevel: 'read' | 'write' | 'admin',
  *   autoApproveLevel?: 'none' | 'read' | 'write' | 'admin',
+ *   autoApproveSensitive?: boolean,
  * }} input
  */
 export async function seedGroupGrant(session, groupId, input) {
@@ -277,7 +278,8 @@ export async function seedGroupGrant(session, groupId, input) {
 		body: {
 			service_instance_id: input.serviceInstanceId,
 			access_level: input.accessLevel,
-			auto_approve_level: input.autoApproveLevel ?? 'none'
+			auto_approve_level: input.autoApproveLevel ?? 'none',
+			auto_approve_sensitive: input.autoApproveSensitive ?? false
 		},
 		expect: [200, 201]
 	});

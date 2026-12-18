@@ -139,6 +139,11 @@ pub(super) fn call_tags(
     // template's declared risk. Tagging the declared one would say `read` for
     // a `dynamic` action carrying an UPDATE.
     tags.push(tag("risk", &effective.to_string()));
+    // Orthogonal to risk, so its own tag: "every sensitive read last week"
+    // is one filter. Only the positive is tagged — absence means not marked.
+    if meta.sensitive {
+        tags.push(tag("sensitive", "true"));
+    }
 
     if let Some(sp) = sql {
         tags.extend(sql_tags(&sp.db, &sp.analysis));
@@ -196,6 +201,7 @@ mod tests {
             description: None,
             service_scope: scope,
             risk: None,
+            sensitive: false,
             disclose: Vec::new(),
             redact: Vec::new(),
             json_string_params: Default::default(),

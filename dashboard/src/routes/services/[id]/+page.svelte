@@ -50,6 +50,7 @@
 	import { cleanServiceMap } from '#lib/service-maps.ts';
 	import ToggleSwitch from '#lib/components/ToggleSwitch.svelte';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 	import { resolveOwner, ownerLabel, ownerTitle } from '#lib/ownerLabel.ts';
 	import { probeRejected } from '#lib/public-request.ts';
 	import { failureKind } from '#lib/setup-outcome.ts';
@@ -75,6 +76,12 @@
 	// A callable variant is listed once, under its parent, rather than again as
 	// a row of its own that would read as a second upstream tool.
 	const topLevelActions = $derived(actions.filter((a) => !a.subaction_of));
+	// Named in the grant editor's "Sensitive actions" toggle hint.
+	const sensitiveActionKeys = $derived(
+		actions.filter((a) => a.sensitive).map((a) => a.mcp_tool ?? a.key)
+	);
+	const SENSITIVE_TITLE =
+		'Reads private data. Asks a human even where reads are auto-approved, unless the grant also includes sensitive actions.';
 
 	function classifiedTitle(parent: ActionSummary, v: SubactionSummary): string {
 		return `Calls to ${parent.key} are matched against this variant. A matching call is described, risk-rated and permission-keyed as ${parent.key}/${v.key}; a rule on ${parent.key} still covers it.`;
@@ -899,7 +906,8 @@
 			await groupsApi.addGrant(pick.group_id, {
 				service_instance_id: svc.id,
 				access_level: pick.access_level,
-				auto_approve_level: pick.auto_approve_level
+				auto_approve_level: pick.auto_approve_level,
+				auto_approve_sensitive: pick.auto_approve_sensitive
 			});
 			if (destroyed) return;
 			const fresh = await listServiceGroups(svc.id, ctrl.signal);
@@ -929,13 +937,35 @@
 			const fresh = await groupsApi.patchGrant(ref.group_id, ref.grant_id, { auto_approve_level });
 			serviceGroups = serviceGroups.map((g) =>
 				g.grant_id === ref.grant_id
-					? { ...g, auto_approve_level: fresh.auto_approve_level }
+					? {
+							...g,
+							auto_approve_level: fresh.auto_approve_level,
+							// Dropping to `none` switches the sensitive half off too.
+							auto_approve_sensitive: fresh.auto_approve_sensitive
+						}
 					: g
 			);
 		} catch (e) {
 			error = e instanceof ApiError ? `Failed to update grant (${e.status})` : 'Failed to update grant';
 			// Force a re-render so any control whose DOM diverged from the
 			// prop snaps back to the unchanged grant value.
+			serviceGroups = [...serviceGroups];
+		}
+	}
+
+	async function changeGrantAutoApproveSensitive(ref: ServiceGroupRef, auto_approve_sensitive: boolean) {
+		if (auto_approve_sensitive === ref.auto_approve_sensitive) return;
+		try {
+			const fresh = await groupsApi.patchGrant(ref.group_id, ref.grant_id, {
+				auto_approve_sensitive
+			});
+			serviceGroups = serviceGroups.map((g) =>
+				g.grant_id === ref.grant_id
+					? { ...g, auto_approve_sensitive: fresh.auto_approve_sensitive }
+					: g
+			);
+		} catch (e) {
+			error = e instanceof ApiError ? `Failed to update grant (${e.status})` : 'Failed to update grant';
 			serviceGroups = [...serviceGroups];
 		}
 	}
@@ -951,7 +981,8 @@
 					? {
 							...g,
 							access_level: fresh.access_level,
-							auto_approve_level: fresh.auto_approve_level
+							auto_approve_level: fresh.auto_approve_level,
+							auto_approve_sensitive: fresh.auto_approve_sensitive
 						}
 					: g
 			);
@@ -1229,6 +1260,7 @@
 								<th>Group</th>
 								<th>Access</th>
 								<th>Auto-approve</th>
+								<th>Sensitive</th>
 								{#if !isSystem}<th class="actions-col"></th>{/if}
 							</tr>
 						</thead>
@@ -1268,6 +1300,18 @@
 											/>
 										{:else}
 											{g.auto_approve_level}
+										{/if}
+									</td>
+									<td>
+										{#if canRemoveGrant(g)}
+											<SensitiveToggle
+												checked={g.auto_approve_sensitive}
+												level={g.auto_approve_level}
+												onchange={(on) => changeGrantAutoApproveSensitive(g, on)}
+												sensitiveActions={sensitiveActionKeys}
+											/>
+										{:else}
+											{g.auto_approve_sensitive ? 'yes' : 'no'}
 										{/if}
 									</td>
 									{#if !isSystem}
@@ -1620,6 +1664,9 @@
 									>
 									<td>
 										{#if a.disabled}<span class="pill pill-muted">hidden</span>{/if}
+										{#if a.sensitive}<span class="pill pill-sensitive" title={SENSITIVE_TITLE}
+												>sensitive</span
+											>{/if}
 										{#if a.wait_mode && a.wait_mode !== 'sync'}<span
 											class="pill pill-defer"
 											title="This action declares execution: &quot;{a.wait_mode}&quot;. A call that names no execution mode of its own may answer 202 accepted with an execution to poll, rather than the result. Pass execution: &quot;sync&quot; to insist on the answer inline."
@@ -1673,6 +1720,9 @@
 												? 'Classified per call: the SQL is parsed — read-only SELECTs run as read, anything else routes to approval'
 												: undefined}>{a.risk}</span
 										>
+										{#if a.sensitive}<span class="pill pill-sensitive" title={SENSITIVE_TITLE}
+												>sensitive</span
+											>{/if}
 										{#if a.wait_mode && a.wait_mode !== 'sync'}<span
 											class="pill pill-defer"
 											title="This action declares execution: &quot;{a.wait_mode}&quot;. A call that names no execution mode of its own may answer 202 accepted with an execution to poll, rather than the result. Pass execution: &quot;sync&quot; to insist on the answer inline."
@@ -1935,6 +1985,15 @@
 		background: rgba(90, 190, 140, 0.12);
 		color: var(--color-text-muted);
 		border-color: rgba(90, 190, 140, 0.35);
+		margin-left: 0.35rem;
+	}
+	/* Unlike the declarations above, this one changes who gets asked: a
+	   sensitive action needs a human even where reads are auto-approved, so it
+	   borrows the warning tone the approval card uses for the same fact. */
+	.pill-sensitive {
+		background: var(--badge-bg-warning);
+		color: var(--color-warning);
+		border-color: rgba(235, 176, 31, 0.35);
 		margin-left: 0.35rem;
 	}
 	.actions {
