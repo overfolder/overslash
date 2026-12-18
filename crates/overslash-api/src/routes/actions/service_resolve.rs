@@ -399,7 +399,7 @@ pub(super) fn resolve_verb_host_and_path(
 }
 
 /// Sensitivity for the verb shape, which names no action: the request is
-/// mapped back onto the template's own actions (D-NEXT, sensitive actions).
+/// mapped back onto the template's own actions (D155, sensitive actions).
 /// Raw HTTP (`service: "http"`) has no template of its own, so it is matched
 /// against every shipped template that declares the target host.
 ///

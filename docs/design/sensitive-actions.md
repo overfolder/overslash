@@ -1,6 +1,6 @@
 # Sensitive actions
 
-**Status:** Implemented (D-NEXT). See "As built" at the end for where the
+**Status:** Implemented (D155). See "As built" at the end for where the
 implementation differs from the proposal below.
 **Date:** 2026-12-13
 
