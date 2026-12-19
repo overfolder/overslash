@@ -1,0 +1,92 @@
+name: Dependabot auto-merge
+
+# Turns on GitHub auto-merge for low-risk Dependabot PRs into `dev`; GitHub
+# then merges once the ruleset's required check (`ci-ok`) is green. Nothing is
+# merged here directly, so a red or cancelled CI run simply leaves the PR open.
+# Policy: DECISIONS.md D-NEXT.
+#
+# Eligible only when ALL of these hold:
+#   - the PR is Dependabot's own, targets `dev`, and belongs to one of the
+#     groups in ELIGIBLE_GROUPS. `pki` is deliberately absent: it skips the
+#     7-day cooldown (D135), so it gets no soak time, and a TLS/auth behaviour
+#     change can pass every test. Ungrouped PRs (e.g. security updates) stay
+#     manual too.
+#   - every updated dependency is a semver patch or minor bump. Majors stay
+#     manual (e.g. Storybook 11 needed a migration, #940).
+#   - no `0.x` minor (or `0.0.x` patch) bump. Cargo and npm carets treat those
+#     as breaking, but Dependabot labels them "minor"/"patch".
+#   - no pre-release target version (anything with a `-` suffix).
+#   - Dependabot reports no maintainer change for any of them.
+#
+# `pull_request`, not `pull_request_target`: for a Dependabot-triggered run the
+# `permissions:` block below is what lifts the token above read-only, and no PR
+# code is checked out or executed.
+#
+# Token: a merge performed by `github.token` does not trigger workflows, so the
+# post-merge CI run on `dev` would not start. Set the Dependabot secret
+# DEPENDABOT_AUTOMERGE_TOKEN (fine-grained PAT or app token with contents +
+# pull-requests write) to have the merge attributed to it instead. Without it
+# the fallback still auto-merges; only that `dev` push run is skipped.
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  automerge:
+    name: Enable auto-merge
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Decide eligibility
+        id: decide
+        env:
+          GROUP: ${{ steps.meta.outputs.dependency-group }}
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+          ELIGIBLE_GROUPS: '["cargo-deps", "dashboard-deps", "sdk-deps", "github-actions-deps"]'
+        run: |
+          reason=$(jq -rn --arg group "$GROUP" --argjson groups "$ELIGIBLE_GROUPS" --argjson deps "$DEPS" '
+            def parts: ltrimstr("v") | split("-")[0] | split(".") | map(tonumber? // null);
+            # A 0.x minor / 0.0.x patch bump is breaking under cargo and npm carets.
+            def zero_breaking: (.prevVersion | parts) as $p | (.newVersion | parts) as $n
+              | ($p[0] == 0) and (($p[1] != $n[1]) or ($p[1] == 0 and $p[2] != $n[2]));
+            if ($groups | index($group)) == null then "group \"\($group)\" is not auto-merge eligible"
+            elif ($deps | length) == 0 then "no updated dependencies reported"
+            else
+              [ $deps[]
+                | if (.updateType | IN("version-update:semver-patch", "version-update:semver-minor") | not)
+                    then "\(.dependencyName): \(.updateType // "unknown update type")"
+                  elif ((.prevVersion | parts | length) < 2 or (.prevVersion | parts | any(. == null))
+                        or (.newVersion | parts | any(. == null)))
+                    then "\(.dependencyName): unparseable version \(.prevVersion) -> \(.newVersion)"
+                  elif (.newVersion | contains("-")) then "\(.dependencyName): pre-release \(.newVersion)"
+                  elif zero_breaking then "\(.dependencyName): 0.x bump \(.prevVersion) -> \(.newVersion)"
+                  elif .maintainerChanges then "\(.dependencyName): maintainer changes"
+                  else empty end ]
+              | if length == 0 then "" else join("; ") end
+            end')
+          if [ -n "$reason" ]; then
+            echo "::notice::Left for manual review: $reason"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable auto-merge (squash)
+        if: steps.decide.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN || github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
