@@ -939,6 +939,8 @@ list_pull_requests:
 
 **Optional params** use **conditional segments**: `[text with {optional_param}]` — the bracketed segment is included only when all its placeholders are present. This avoids dangling "with state" fragments when optional params are omitted.
 
+An action may author both `summary` and `description`, on an HTTP operation or an MCP tool. `summary` is then the interpolated label humans see, and `description` is the long form only the agent reads. With just one, it serves as both.
+
 These descriptions appear in: approval requests (what the agent wants to do), audit log entries, specificity tier descriptions, and the API Explorer response panel.
 
 ---
