@@ -679,6 +679,10 @@ export interface ActionSummary {
    *  both jobs, in which case `description` is already short. */
   summary?: string;
   risk: string;
+  /** `x-overslash-sensitive`: reads private data, so it asks a human even
+   *  under an auto-approving grant unless that grant opts into sensitive
+   *  actions. Absent when not marked. */
+  sensitive?: boolean;
   /** MCP tool name when the owning service has `runtime: mcp`. Absent for HTTP. */
   mcp_tool?: string;
   /** MCP outputSchema (JSON Schema), when the tool declares one. */
@@ -826,6 +830,9 @@ export interface ServiceGroupRef {
   auto_approve_level: string;
   /** @deprecated derived from `auto_approve_level !== 'none'`. */
   auto_approve_reads: boolean;
+  /** Whether the auto-approve level also covers actions marked sensitive.
+   *  Always `false` while the level is `"none"`. */
+  auto_approve_sensitive: boolean;
 }
 
 /** Derived from the bound connection's scopes vs. the template's per-action

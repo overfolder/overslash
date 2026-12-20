@@ -205,6 +205,7 @@ mod tests {
                 http_verb: None,
             }),
             risk: None,
+            sensitive: false,
             disclose: Vec::new(),
             redact: Vec::new(),
             json_string_params: Default::default(),

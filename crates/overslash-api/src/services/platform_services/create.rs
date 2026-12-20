@@ -420,6 +420,7 @@ pub async fn kernel_create_service(
                 // `validate_create_group_grants` normalizes and bounds this,
                 // so it is always Some here; fail closed if that ever changes.
                 grant.auto_approve_level.as_deref().unwrap_or("none"),
+                grant.auto_approve_sensitive.unwrap_or(false),
             )
             .await
             .map_err(AppError::Database)

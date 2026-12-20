@@ -1199,6 +1199,9 @@
 									{#if g.auto_approve_level !== 'none'}
 										<span class="grant-meta">auto-approve {g.auto_approve_level}</span>
 									{/if}
+									{#if g.auto_approve_sensitive}
+										<span class="grant-meta">sensitive</span>
+									{/if}
 									{#if groupById.get(g.group_id)?.is_member === false}
 										<span class="grant-warn">you're not a member</span>
 									{/if}

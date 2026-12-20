@@ -272,6 +272,7 @@ pub(crate) fn extract_mcp_actions(
     root: &Map<String, Value>,
     autodiscover: bool,
     default_additional_properties: bool,
+    default_sensitive: bool,
     sink: &mut HashMap<String, ServiceAction>,
     warnings: &mut Vec<ValidationIssue>,
 ) -> Result<(), Vec<ValidationIssue>> {
@@ -378,6 +379,7 @@ pub(crate) fn extract_mcp_actions(
             &obj,
             autodiscover,
             default_additional_properties,
+            default_sensitive,
             &mut errors,
         ) {
             sink.insert(name, action);
@@ -401,6 +403,7 @@ fn lower_mcp_tool(
     obj: &Map<String, Value>,
     autodiscover: bool,
     default_additional_properties: bool,
+    default_sensitive: bool,
     errors: &mut Vec<ValidationIssue>,
 ) -> Option<ServiceAction> {
     let base = format!("x-overslash-mcp.tools[{name}]");
@@ -491,6 +494,11 @@ fn lower_mcp_tool(
         errors,
     )
     .unwrap_or(default_additional_properties);
+    // Nearest wins over the `info` default; a discovered tool takes the
+    // default, so a service marked sensitive covers tools nobody listed.
+    let sensitive =
+        super::parse_sensitive(ext::get(obj, Pos::McpTool, Ext::Sensitive), &base, errors)
+            .unwrap_or(default_sensitive);
     let wait_mode = parse_wait_mode(
         ext::get(obj, Pos::McpTool, Ext::WaitMode),
         Ext::WaitMode.key(),
@@ -567,6 +575,7 @@ fn lower_mcp_tool(
         test,
         subactions,
         additional_properties,
+        sensitive,
         // Everything else defaults — notably `request_body`, since MCP tool
         // calls are framed by the MCP client (which sets its own JSON-RPC
         // content type) and never routed through `resolve`.
@@ -591,6 +600,7 @@ pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value
     // The same `info` default the template's authored tools were compiled
     // with — see `ServiceDefinition::default_additional_properties`.
     let default_additional_properties = def.default_additional_properties;
+    let default_sensitive = def.default_sensitive;
     for entry in discovered {
         let Some(obj) = entry.as_object() else {
             continue;
@@ -605,9 +615,14 @@ pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value
         // Discovered tools come from a live tools/list, so autodiscover=true
         // semantics apply (input_schema optional). Errors are non-fatal here.
         let mut errors = Vec::new();
-        if let Some(action) =
-            lower_mcp_tool(name, obj, true, default_additional_properties, &mut errors)
-        {
+        if let Some(action) = lower_mcp_tool(
+            name,
+            obj,
+            true,
+            default_additional_properties,
+            default_sensitive,
+            &mut errors,
+        ) {
             def.actions.insert(name.to_string(), action);
         }
     }
@@ -726,6 +741,7 @@ mod download_tests {
             "download_media",
             tool.as_object().unwrap(),
             true,
+            false,
             false,
             &mut errors,
         );

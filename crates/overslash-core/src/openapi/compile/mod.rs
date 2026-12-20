@@ -17,8 +17,8 @@ use super::ext::{self, Ext, Pos};
 use super::extract;
 use super::extract::{
     extract_auth, extract_hosts, extract_http_action, extract_mcp_actions, extract_mcp_spec,
-    extract_platform_action, parse_additional_properties, parse_promoted, parse_success,
-    parse_timeout_ms,
+    extract_platform_action, parse_additional_properties, parse_promoted, parse_sensitive,
+    parse_success, parse_timeout_ms,
 };
 
 /// Lower a normalized OpenAPI document into a [`ServiceDefinition`].
@@ -139,6 +139,18 @@ pub fn compile_service(
     )
     .unwrap_or(false);
 
+    // Service-wide sensitivity default, folded into each action below. Same
+    // warning-not-error stance as the key above, but the fallback points the
+    // other way: a malformed value reads as *sensitive*. Marking an action
+    // sensitive only ever adds a human, so failing closed here is the
+    // direction a quoting mistake must not be able to undo.
+    let default_sensitive = parse_sensitive(
+        info.and_then(|i| ext::get(i, Pos::Info, Ext::Sensitive)),
+        "info",
+        &mut warnings,
+    )
+    .unwrap_or(false);
+
     // Service-wide success predicate, folded below onto the HTTP operations
     // that do not declare their own. A warning, like the other `info` keys. A
     // malformed one falls back to judging by status alone, which is what every
@@ -201,6 +213,7 @@ pub fn compile_service(
                     path_level_params,
                     root_security,
                     default_additional_properties,
+                    default_sensitive,
                     &mut actions,
                 ) {
                     Ok(()) => {}
@@ -263,6 +276,7 @@ pub fn compile_service(
                     root,
                     spec.autodiscover,
                     default_additional_properties,
+                    default_sensitive,
                     &mut actions,
                     &mut warnings,
                 ) {
@@ -360,6 +374,7 @@ pub fn compile_service(
             actions,
             default_timeout_ms,
             default_additional_properties,
+            default_sensitive,
             runtime,
             mcp,
             // Only the fold sets these; a shipped template expresses its
@@ -405,6 +420,8 @@ fn parse_summary(raw: Option<&Value>, warnings: &mut Vec<ValidationIssue>) -> Op
 mod tests;
 #[cfg(test)]
 mod tests_relaxed_args;
+#[cfg(test)]
+mod tests_sensitive;
 #[cfg(test)]
 mod tests_subactions;
 #[cfg(test)]

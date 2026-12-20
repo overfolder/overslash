@@ -372,9 +372,13 @@ pub(super) async fn call_action_impl(
     // covers this action's risk — Layer 2 is skipped entirely (no permission
     // rule is written, no approval is filed).
     let mut skip_layer2 = false;
+    // Set when the only thing standing between this call and the bypass is
+    // its `x-overslash-sensitive` mark; stamped on the approval it may file.
+    let mut held_sensitive = false;
 
     if ceiling.has_groups {
-        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk) {
+        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk, meta.sensitive)
+        {
             GroupCeilingResult::ExceedsCeiling(reason) => {
                 return Ok(
                     (StatusCode::FORBIDDEN, Json(CallResponse::Denied { reason })).into_response(),
@@ -384,6 +388,14 @@ pub(super) async fn call_action_impl(
                 if auto_approved && identity.kind != "user" {
                     skip_layer2 = true;
                 }
+                held_sensitive = identity.kind != "user"
+                    && group_ceiling::held_for_sensitivity(
+                        &ceiling,
+                        &ceiling_service,
+                        ceiling_risk,
+                        meta.sensitive,
+                        auto_approved,
+                    );
             }
             GroupCeilingResult::NoGroups => {}
         }
@@ -505,6 +517,7 @@ pub(super) async fn call_action_impl(
         effective,
         pre_meta.needs_gate,
         skip_layer2,
+        held_sensitive,
         mode,
         call_timeout,
     )

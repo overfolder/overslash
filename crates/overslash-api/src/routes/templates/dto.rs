@@ -265,6 +265,11 @@ pub(crate) struct ActionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
     pub(super) risk: DeclaredRisk,
+    /// `x-overslash-sensitive`: the action exposes private data, so it asks a
+    /// human even under an auto-approving grant unless that grant opts into
+    /// sensitive actions. The dashboard marks these with a "Sensitive" pill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sensitive: bool,
     /// MCP tool name when the owning service has `runtime: mcp`; None for HTTP.
     /// The dashboard switches its column layout on this field's presence.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -384,6 +389,11 @@ pub(super) struct ActionDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
     pub(super) risk: DeclaredRisk,
+    /// `x-overslash-sensitive`: the action exposes private data, so it asks a
+    /// human even under an auto-approving grant unless that grant opts into
+    /// sensitive actions. The dashboard marks these with a "Sensitive" pill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sensitive: bool,
     pub(super) params: std::collections::HashMap<String, ActionParam>,
     /// The action's scoped params, resolved to `{param, label}` pairs. The
     /// authored `param:label` shorthand is a template-document detail; clients

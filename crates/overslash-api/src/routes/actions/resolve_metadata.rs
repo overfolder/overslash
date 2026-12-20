@@ -90,6 +90,10 @@ pub(crate) async fn resolve_action_metadata(
                 }),
             }),
             risk: None,
+            // The verb shape names no action, so the request is matched back
+            // onto the template's actions; otherwise a raw `GET` would walk
+            // around the gate its named actions keep.
+            sensitive: verb_sensitive(&state.registry, &svc, service_key, &raw_method, &raw_url),
             raw_method,
             raw_url,
             needs_gate: !req.secrets.is_empty() || auth_injected_estimate,
@@ -197,6 +201,7 @@ pub(super) fn action_metadata(
             http_verb: None,
         }),
         risk: Some(action.risk),
+        sensitive: action.sensitive,
         raw_method: String::new(),
         raw_url: String::new(),
         needs_gate: !req.secrets.is_empty() || auth_injected_estimate,

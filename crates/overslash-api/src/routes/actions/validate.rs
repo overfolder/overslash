@@ -203,8 +203,12 @@ pub(super) async fn validate_action_impl(
     let ceiling_risk = effective;
     let ceiling = group_ceiling::load_ceiling(&scope, ceiling_user_id).await?;
     let mut skip_layer2 = false;
+    // Lockstep with `/call`: the dry-run names the same `reason` the real
+    // call's pending envelope would.
+    let mut held_sensitive = false;
     if ceiling.has_groups {
-        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk) {
+        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk, meta.sensitive)
+        {
             GroupCeilingResult::ExceedsCeiling(reason) => {
                 let body = serde_json::json!({
                     "ok": true,
@@ -222,6 +226,14 @@ pub(super) async fn validate_action_impl(
                 if auto_approved && identity.kind != "user" {
                     skip_layer2 = true;
                 }
+                held_sensitive = identity.kind != "user"
+                    && group_ceiling::held_for_sensitivity(
+                        &ceiling,
+                        &ceiling_service,
+                        ceiling_risk,
+                        meta.sensitive,
+                        auto_approved,
+                    );
             }
             GroupCeilingResult::NoGroups => {}
         }
@@ -289,15 +301,18 @@ pub(super) async fn validate_action_impl(
         } => {
             let keys: Vec<String> = uncovered_keys.iter().map(|k| k.0.clone()).collect();
             (
-                serde_json::json!({
-                    "ok": true,
-                    "permission": {
+                {
+                    let mut permission = serde_json::json!({
                         "status": "would_require_approval",
                         "uncovered_keys": keys,
                         "gap_identity_id": gap_identity_id,
                         "initial_resolver_id": initial_resolver_id,
-                    },
-                }),
+                    });
+                    if held_sensitive {
+                        permission["reason"] = serde_json::json!("sensitive");
+                    }
+                    serde_json::json!({ "ok": true, "permission": permission })
+                },
                 "would_require_approval",
             )
         }

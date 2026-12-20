@@ -75,11 +75,14 @@ pub(super) async fn validate_create_group_grants(
         )?
         .flatten();
         let auto_level = group_ceiling::bound_auto_approve(grant_access, requested_auto, true)?;
+        let auto_sensitive =
+            group_ceiling::bound_auto_approve_sensitive(auto_level, grant.auto_approve_sensitive)?;
         normalized.push(CreateServiceGroupGrant {
             group_id: grant.group_id,
             access_level: grant.access_level.clone(),
             auto_approve_level: Some(AccessLevel::render_auto(auto_level).to_string()),
             auto_approve_reads: None,
+            auto_approve_sensitive: Some(auto_sensitive.unwrap_or(false)),
         });
 
         let group = scope

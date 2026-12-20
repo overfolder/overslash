@@ -120,6 +120,7 @@ mod tests {
             description: None,
             service_scope: None,
             risk: None,
+            sensitive: false,
             disclose: Vec::new(),
             redact: Vec::new(),
             json_string_params: Default::default(),

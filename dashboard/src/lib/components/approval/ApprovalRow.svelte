@@ -13,6 +13,7 @@
 	import { relativeTime } from '#lib/utils/time.ts';
 	import IdentityPath from '../IdentityPath.svelte';
 	import RiskBadge from './RiskBadge.svelte';
+	import SensitiveBadge from './SensitiveBadge.svelte';
 	import ServiceTile from './ServiceTile.svelte';
 	import { onMount } from 'svelte';
 
@@ -198,6 +199,7 @@
 				>
 			{/if}
 			<RiskBadge risk={current.risk} />
+			{#if current.tags?.includes('sensitive:true')}<SensitiveBadge />{/if}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="aq-actions" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
 				<button

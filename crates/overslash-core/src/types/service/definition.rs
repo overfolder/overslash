@@ -143,6 +143,14 @@ pub struct ServiceDefinition {
     /// exactly the one nobody hand-checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default_additional_properties: bool,
+    /// `info.x-overslash-sensitive`: the service-wide default for
+    /// [`ServiceAction::sensitive`]. Folded into every compiled action like
+    /// `default_additional_properties`, and carried for the same reason — so
+    /// `overlay_discovered_tools` can mark a WhatsApp tool the template never
+    /// listed as sensitive too. A discovered tool is exactly the one nobody
+    /// classified, so it inherits the service's stance rather than `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_sensitive: bool,
     /// Execution runtime. Defaults to `Http` for backwards compat with every
     /// existing template. MCP templates set this to `Mcp` and populate `mcp`.
     #[serde(default, skip_serializing_if = "Runtime::is_default")]
@@ -662,6 +670,7 @@ mod tests {
         let svc = ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),
@@ -697,6 +706,7 @@ mod tests {
                 subactions: None,
                 subaction_of: None,
                 additional_properties: false,
+                sensitive: false,
                 success: None,
                 wait_mode: None,
                 handoff_after_ms: None,
@@ -726,6 +736,7 @@ mod tests {
         let svc = ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),
@@ -769,6 +780,7 @@ mod tests {
             subactions: None,
             subaction_of: None,
             additional_properties: false,
+            sensitive: false,
             success: None,
             wait_mode: None,
             handoff_after_ms: None,

@@ -56,6 +56,7 @@ x-overslash-mcp:
     # ── read ──
     - name: search_messages_globally
       risk: read
+      sensitive: true
       description: "Search all Telegram chats at once for {query} (comma-separated terms, OR-style); filter by date, chat kind, or public flag"
       input_schema:
         type: object
@@ -87,6 +88,7 @@ x-overslash-mcp:
 
     - name: get_messages
       risk: read
+      sensitive: true
       scope_param: chat_id
       description: "Read or search messages in {chat_id}: browse latest, search text, fetch by ids, or load replies/threads"
       input_schema:

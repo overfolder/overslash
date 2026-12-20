@@ -153,29 +153,37 @@ async fn start_hosting(stub: SocketAddr) -> Api {
         .await;
     let (_org, agent_ident, agent_key, admin_key) =
         common::bootstrap_org_identity(&base, &client).await;
-    let resp = client
-        .post(format!("{base}/v1/permissions"))
-        .header("Authorization", format!("Bearer {admin_key}"))
-        .json(&json!({
-            "identity_id": agent_ident,
-            "action_pattern": "whatsapp:**",
-            "effect": "allow",
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert!(resp.status().is_success(), "permission: {}", resp.status());
-    Api {
+    let api = Api {
         pool,
         base,
         client,
         agent_key,
         admin_key,
         agent_ident: json!(agent_ident),
-    }
+    };
+    api.allow("whatsapp:**").await;
+    api
 }
 
 impl Api {
+    /// Let the agent run `pattern` unattended. Reading chats is a sensitive
+    /// action, so without a rule naming the instance it waits for approval.
+    async fn allow(&self, pattern: &str) {
+        let resp = self
+            .client
+            .post(format!("{}/v1/permissions", self.base))
+            .header("Authorization", format!("Bearer {}", self.admin_key))
+            .json(&json!({
+                "identity_id": self.agent_ident,
+                "action_pattern": pattern,
+                "effect": "allow",
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.status().is_success(), "permission: {}", resp.status());
+    }
+
     async fn create(&self, body: Value) -> reqwest::Response {
         self.client
             .post(format!("{}/v1/services", self.base))
@@ -255,6 +263,7 @@ async fn hosted_instance_gets_a_minted_token_and_the_platform_key() {
         .create(json!({ "name": "whatsapp_work", "template_key": "whatsapp" }))
         .await;
     assert_eq!(resp.status(), 200, "second create: {:?}", resp.text().await);
+    api.allow("whatsapp_work:**").await;
     api.call("whatsapp_work", "list_chats", json!({}), None)
         .await;
     let seen = sink.lock().unwrap().clone();

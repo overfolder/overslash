@@ -14,11 +14,14 @@ permissions:
 
 # A superseded PR run (force-push / new commit) is pure waste and its jobs
 # hold runner slots that other runs then queue behind — cancel it outright.
-# Pushes and merge-queue runs are never cancelled: `github.ref` is unique per
-# merge-queue attempt, and successive pushes to dev/master just queue.
+# The same goes for pushes to `dev`: every PR into it already passed `ci-ok`,
+# and a burst of merges (a Dependabot batch) only needs the newest tip tested,
+# so a new push cancels the in-progress run instead of queueing behind it.
+# Pushes to `master` (releases) are never cancelled, and merge-queue runs never
+# collide: `github.ref` is unique per merge-queue attempt. D-NEXT.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -226,7 +229,7 @@ jobs:
       - uses: ./.github/actions/seed-ort-cache
       # Pin sqlx-cli to 0.9 so the CLI's offline-cache format matches the
       # workspace sqlx 0.9 (the .sqlx/ files it verifies).
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: sqlx-cli@0.9
 
@@ -362,7 +365,7 @@ jobs:
       # artifacts stay valid). Linking ~99 instrumented test binaries is
       # the bulk of a warm-cache "compile" phase; mold cuts it sharply.
       - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-llvm-cov,cargo-nextest
 
@@ -583,7 +586,7 @@ jobs:
       # its cache from a release asset so cold-cache builds don't touch it.
       - uses: ./.github/actions/seed-ort-cache
       - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: sqlx-cli@0.9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -738,7 +741,7 @@ jobs:
       # The step summary above already carries the number, so a fork PR — where
       # `GITHUB_TOKEN` is read-only and this step fails — still reports it.
       - name: Comment on PR
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: diff-stats
           message: ${{ steps.stats.outputs.markdown }}
@@ -753,8 +756,8 @@ jobs:
   #
   # `always()`, not `!cancelled()`: a required check that is *skipped* counts
   # as passing, so a cancelled workflow must still reach this job and fail it.
-  # A superseded PR run therefore shows a red ci-ok on its old SHA; the new
-  # run owns the new SHA.
+  # A superseded PR or `dev` push run therefore shows a red ci-ok on its old
+  # SHA; the new run owns the new SHA.
   ci-ok:
     name: ci-ok
     if: always()
