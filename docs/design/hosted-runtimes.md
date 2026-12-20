@@ -177,8 +177,8 @@ instance secret, so it rotates, versions and audits the same way.
   must use the token Overslash minted; a hand-picked one is refused, since the
   gateway selects the tenant by token alone.
 - **Operator routes behind their own key.** whatsapp-mcp-docker's
-  `OPERATOR_KEY` (angel-manuel/whatsapp-mcp-docker#84) puts `/sessions`
-  behind a second key that Overslash never holds.
+  `OPERATOR_KEY` (angel-manuel/whatsapp-mcp-docker#84) turns on `/sessions`
+  behind a key of its own that Overslash never holds; unset, they do not exist.
 - **Isolation.** Tenants are separated by the runtime's own code, as in
   overfwd, but the stakes differ: overfwd holds nothing at rest, while a
   hosted runtime holds every tenant's linked-device keys and message cache.

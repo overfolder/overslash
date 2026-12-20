@@ -50,9 +50,10 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
   the whatsapp-mcp-docker release carrying #83) so the new revision serves
   `/healthz`, waits for the lock and takes over when the old one stops;
   without it the new revision exits and the deploy fails.
-- `OPERATOR_KEY` (from the release carrying whatsapp-mcp-docker#84) puts
-  `GET`/`DELETE /sessions` behind a second key the API never holds. Create the
-  GSM secret by hand; only operators read it.
+- `OPERATOR_KEY` (from the release carrying whatsapp-mcp-docker#84) turns
+  on `GET`/`DELETE /sessions`, guarded by that key alone, which the API never
+  holds. Without it the routes do not exist. Create the GSM secret by hand;
+  only operators read it.
 
 ```hcl
 hosted_mcp_gateways = {
@@ -96,8 +97,8 @@ it only knows sessions created through that admin API.
   tenant unlink its phone and delete its data; the next call starts a fresh
   unpaired session under the same token. Overslash also calls it
   (`auth.release_tool`) when the instance is deleted.
-- Operators: `GET /sessions` and `DELETE /sessions/{id}`, both behind the
-  gateway key. `ADMIN_TOKEN` is gone; setting it stops startup.
+- Operators: `GET /sessions` and `DELETE /sessions/{id}`, with
+  `OPERATOR_KEY` as the bearer token. `ADMIN_TOKEN` is gone; setting it stops startup.
 
 ## Smoke test
 
@@ -107,7 +108,7 @@ URL=https://whatsapp-mcp.dev.overslash.com
 OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
 curl -s -o /dev/null -w '%{http_code}\n' $URL/sessions                          # 401: no anonymous access
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key
-curl -s -H "X-Gateway-Key: $KEY" -H "Authorization: Bearer $OP" $URL/sessions | jq '.sessions | length'
+curl -s -H "Authorization: Bearer $OP" $URL/sessions | jq '.sessions | length'
 ```
 
 Then create a WhatsApp instance in the dashboard with no URL and call
