@@ -507,10 +507,10 @@ variable "hosted_mcp_gateways" {
     cpu                   = optional(string, "1")
     # Media is cached on the instance's in-memory disk even with Postgres;
     # budget it here and cap it with env MEDIA_MAX_BYTES / MEDIA_TTL.
-    memory                = optional(string, "1Gi")
-    min_instances         = optional(number, 1)
-    max_instances         = optional(number, 1)
-    concurrency           = optional(number, 40)
+    memory        = optional(string, "1Gi")
+    min_instances = optional(number, 1)
+    max_instances = optional(number, 1)
+    concurrency   = optional(number, 40)
   }))
   default = {}
 

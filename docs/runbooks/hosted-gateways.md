@@ -115,6 +115,22 @@ Then create a WhatsApp instance in the dashboard with no URL and call
 
 ## Telegram
 
-Not deployable yet: the `fast-mcp-telegram` fork with lazy sessions, pairing
-tools and object-storage sessions does not exist. Leave `telegram` out of
-`hosted_mcp_gateways` until it does.
+Not deployable yet; leave `telegram` out of `hosted_mcp_gateways`. Checked
+against fast-mcp-telegram 0.47.0 (2026-12-16).
+
+Already there: one process serving many bearer tokens, the same token shape
+Overslash mints (43 URL-safe characters), QR login, and S3-compatible session
+storage (`S3_SESSION_STORAGE`).
+
+Still missing, in a fork or upstream:
+
+- A gateway key. Nothing checks `X-Gateway-Key`.
+- Lazy sessions. A token without a session file is refused, so a token minted
+  by Overslash never works; tokens come only from the web setup.
+- Pairing over MCP. QR login exists only as the anonymous `/setup` web pages,
+  which must also be closed on a shared host.
+- A session-closing tool for `auth.release_tool`. Deletion is the web form
+  `POST /setup/delete`.
+- Hashed tokens at rest. The S3 object name is the plain bearer token.
+- Idle cleanup in S3 mode, where `TELEGRAM_INACTIVE_SESSION_DAYS` is skipped.
+- A quiet `/health`. It is anonymous and lists token prefixes.

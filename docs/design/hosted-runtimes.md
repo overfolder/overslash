@@ -197,8 +197,9 @@ instance secret, so it rotates, versions and audits the same way.
 - Pairing in the dashboard. The generic pairing panel (declared in the
   template's YAML, see Phase 1) is wanted, but it does not block Phase 0.
   Until it lands, agents can drive `pairing_start` themselves.
-- Telegram's fork: pairing tools over QR login, object-storage sessions, lazy
-  creation.
+- Telegram's fork: gateway key, lazy creation, pairing and session-closing
+  tools, hashed tokens at rest. Upstream already has QR login (web only) and
+  S3 session storage; the gap list is in the runbook.
 
 ---
 
