@@ -14,11 +14,14 @@ permissions:
 
 # A superseded PR run (force-push / new commit) is pure waste and its jobs
 # hold runner slots that other runs then queue behind — cancel it outright.
-# Pushes and merge-queue runs are never cancelled: `github.ref` is unique per
-# merge-queue attempt, and successive pushes to dev/master just queue.
+# The same goes for pushes to `dev`: every PR into it already passed `ci-ok`,
+# and a burst of merges (a Dependabot batch) only needs the newest tip tested,
+# so a new push cancels the in-progress run instead of queueing behind it.
+# Pushes to `master` (releases) are never cancelled, and merge-queue runs never
+# collide: `github.ref` is unique per merge-queue attempt. D-NEXT.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -753,8 +756,8 @@ jobs:
   #
   # `always()`, not `!cancelled()`: a required check that is *skipped* counts
   # as passing, so a cancelled workflow must still reach this job and fail it.
-  # A superseded PR run therefore shows a red ci-ok on its old SHA; the new
-  # run owns the new SHA.
+  # A superseded PR or `dev` push run therefore shows a red ci-ok on its old
+  # SHA; the new run owns the new SHA.
   ci-ok:
     name: ci-ok
     if: always()
