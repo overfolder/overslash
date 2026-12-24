@@ -189,6 +189,7 @@ x-overslash-mcp:
     - name: send_reaction
       risk: write
       scope_param: chat_jid
+      summary: 'React to a message in {chat_jid}'
       description: >-
         React to a message in {chat_jid} with an emoji. An EMPTY emoji removes
         your existing reaction and a new one replaces it — WhatsApp allows one
@@ -245,6 +246,7 @@ x-overslash-mcp:
     - name: send_poll
       risk: write
       scope_param: recipient
+      summary: 'Create a poll in {recipient}: "{question}"'
       description: >-
         Create a poll in {recipient} asking "{question}". Returns the poll's
         message_id, which is the handle vote_poll and get_poll_results take.
@@ -298,6 +300,7 @@ x-overslash-mcp:
     - name: vote_poll
       risk: write
       scope_param: chat_jid
+      summary: 'Vote on a poll in {chat_jid}, or withdraw the vote'
       description: >-
         Cast (or withdraw) this device's vote on the poll {message_id} in
         {chat_jid}. Option texts must match the ballot exactly; an empty
@@ -341,6 +344,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: chat_jid
+      summary: 'Read poll results in {chat_jid}'
       description: >-
         Read the tally of the poll {message_id} in {chat_jid}: per-option vote
         counts and voters. Answered from the local cache, which accumulates
@@ -430,6 +434,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: jid
+      summary: 'Look up contact details for {jid}'
       description: >-
         Fetch full details for the contact at {jid} — cache + live USync:
         `name` (display-name cascade), `phone`, push/business/full/first name,
@@ -450,6 +455,7 @@ x-overslash-mcp:
     - name: resolve_jid
       risk: read
       scope_param: jid
+      summary: 'Look up who {jid} is'
       description: >-
         Resolve {jid} — any address send_message accepts: phone JID, privacy
         @lid, group, newsletter, or a bare phone number — to a readable
@@ -487,6 +493,9 @@ x-overslash-mcp:
             description: "Group JID (must end in `@g.us`)."
         required: [group_jid]
 
+    # `summary` titles the approval a human reads; `description` is for the
+    # agent. Keep summaries to one short line.
+    #
     # ── conversations (PREFERRED read surface) ──
     # These two merge a contact's linked phone JID (…@s.whatsapp.net) and
     # privacy LID (…@lid) automatically, so they answer the common questions in
@@ -503,6 +512,7 @@ x-overslash-mcp:
         next:
           style: page
           param: page
+      summary: 'List recent conversations[ matching "{query}"]'
       description: >-
         List WhatsApp conversations cached locally — the de-duplicated overview and the
         front door for "show me my recent conversations". Like list_chats but collapses a
@@ -558,6 +568,7 @@ x-overslash-mcp:
           style: page
           param: page
       scope_param: contact
+      summary: 'Read the conversation with {contact}[ after {after}][ before {before}]'
       description: >-
         get_conversation(contact): the canonical front door for "what's the latest with
         this person?". Merges every chat for a contact across their phone JID (…@s.whatsapp.net)
@@ -607,6 +618,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: chat_jid
+      summary: 'Download a media file from {chat_jid}'
       description: >-
         download_media(chat_jid, message_id): fetch the bytes of a media message
         (image, video, audio, document, sticker) found via get_conversation or
@@ -656,6 +668,7 @@ x-overslash-mcp:
     # exist.
     - name: upload_media
       risk: write
+      summary: 'Upload a file[ ({filename})] to send later'
       description: >-
         Get a one-shot URL for pushing a file into this container. Returns an
         upload_url with the method it takes, when it expires and the byte
@@ -734,6 +747,7 @@ x-overslash-mcp:
     - name: send_file
       risk: write
       scope_param: recipient
+      summary: 'Send a file to {recipient}[ with caption "{caption}"]'
       description: >-
         Send bytes already stored in this container to {recipient} as a media
         message — image, video, audio attachment, document or sticker. Pass
@@ -806,6 +820,7 @@ x-overslash-mcp:
     - name: send_audio_message
       risk: write
       scope_param: recipient
+      summary: 'Send a voice note to {recipient}'
       description: >-
         Send stored audio to {recipient} as a voice note (PTT), taking the
         same media_path reference as send_file. Voice notes are Ogg/Opus or
@@ -869,6 +884,7 @@ x-overslash-mcp:
         next:
           style: page
           param: page
+      summary: 'List chats[ matching "{query}"]'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -917,6 +933,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: chat_jid
+      summary: 'Read chat info for {chat_jid}'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -947,6 +964,7 @@ x-overslash-mcp:
         next:
           style: page
           param: page
+      summary: 'Read messages[ in {chat_jid}][ from {sender_jid}][ matching "{query}"][ after {after}][ before {before}]'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -996,6 +1014,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: message_id
+      summary: 'Read the messages around {message_id}'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -1030,6 +1049,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: contact_jid
+      summary: 'Find the direct chat with {contact_jid}'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -1063,6 +1083,7 @@ x-overslash-mcp:
           style: page
           param: page
       scope_param: contact_jid
+      summary: 'List all chats with {contact_jid}'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -1100,6 +1121,7 @@ x-overslash-mcp:
       risk: read
       sensitive: true
       scope_param: contact_jid
+      summary: 'Read the last message exchanged with {contact_jid}'
       description: >-
         [RAW] Low-level single-chat/JID access — prefer list_conversations (overview) or
         get_conversation (one person's full timeline), which merge a contact's phone JID + @lid
@@ -1132,6 +1154,7 @@ x-overslash-mcp:
     # rather than the argument shape.
     - name: set_status_message
       risk: write
+      summary: 'Replace the profile About text with "{text}"'
       description: >-
         Overwrite the account's About text — the one-line bio on the profile,
         visible to everyone the account's privacy settings allow. This is NOT
@@ -1153,6 +1176,7 @@ x-overslash-mcp:
 
     - name: send_presence
       risk: write
+      summary: 'Show this account as {presence} to contacts'
       description: >-
         Publish the account's global availability: `available` marks it
         online, `unavailable` marks it offline. Contacts allowed to see
@@ -1176,6 +1200,7 @@ x-overslash-mcp:
     - name: send_chat_presence
       risk: write
       scope_param: chat_jid
+      summary: 'Set the typing indicator in {chat_jid} to {state}'
       description: >-
         Show or clear the typing indicator in {chat_jid}. `composing` with
         media `text` renders as "typing…" and with media `audio` as
@@ -1219,6 +1244,7 @@ x-overslash-mcp:
     - name: subscribe_presence
       risk: write
       scope_param: jid
+      summary: 'Watch when {jid} comes online'
       description: >-
         Ask the server to push online/offline updates for {jid}. The
         subscription is server-side and visible to WhatsApp as activity from
@@ -1253,6 +1279,7 @@ x-overslash-mcp:
     - name: set_disappearing_timer
       risk: write
       scope_param: chat_jid
+      summary: 'Set disappearing messages to {duration} for everyone in {chat_jid}'
       description: >-
         Change the disappearing-message timer for {chat_jid} to {duration}.
         The change applies to EVERY participant, is announced in the chat
@@ -1290,6 +1317,7 @@ x-overslash-mcp:
 
     - name: set_default_disappearing_timer
       risk: write
+      summary: 'Set disappearing messages to {duration} for new chats'
       description: >-
         Change the account-wide default disappearing-message timer applied to
         NEWLY started chats. Existing chats keep whatever timer they already
@@ -1311,6 +1339,7 @@ x-overslash-mcp:
     - name: mark_read
       risk: write
       scope_param: chat_jid
+      summary: 'Mark messages in {chat_jid} as read (sends read receipts)'
       description: >-
         Send a read receipt for one or more messages in {chat_jid}, turning
         the sender's ticks blue and moving their last-read position. Also
@@ -1370,6 +1399,7 @@ x-overslash-mcp:
 
     - name: cache_sync
       risk: write
+      summary: 'Sync the local message cache with WhatsApp'
       description: "Trigger reconciliation of the local cache against authoritative whatsmeow endpoints; returns immediately with a `sync_id`"
       # `//` would swallow `false`, so probe with has().
       disclose:

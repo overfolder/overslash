@@ -428,11 +428,18 @@ fn lower_mcp_tool(
         }
     };
 
+    // Same split as an HTTP operation: `summary` titles the approval,
+    // `description` is what the agent reads, and one alone serves as both.
+    let summary = obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let description = obj
         .get("description")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+        .map(str::to_string)
+        .or_else(|| summary.clone())
+        .unwrap_or_default();
     let scope_param = match parse_scope_params(ext::get(obj, Pos::McpTool, Ext::ScopeParam), &base)
     {
         Ok(sp) => sp,
@@ -558,6 +565,7 @@ fn lower_mcp_tool(
 
     Some(ServiceAction {
         description,
+        summary,
         risk,
         timeout_ms,
         wait_mode,
@@ -727,6 +735,36 @@ mod tests {
         aliases.sort();
         assert_eq!(aliases, vec!["dest".to_string(), "to".to_string()]);
         assert!(params["text"].aliases.is_empty());
+    }
+
+    fn lower(tool: Value) -> ServiceAction {
+        let mut errors = Vec::new();
+        let action = lower_mcp_tool(
+            "t",
+            tool.as_object().unwrap(),
+            true,
+            false,
+            false,
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        action.unwrap()
+    }
+
+    #[test]
+    fn tool_summary_is_the_label_and_description_stays_for_the_agent() {
+        let a = lower(json!({"summary": "List chats", "description": "Long agent text."}));
+        assert_eq!(a.label_template(), "List chats");
+        assert_eq!(a.description, "Long agent text.");
+    }
+
+    #[test]
+    fn a_tool_authoring_one_text_uses_it_for_both() {
+        let a = lower(json!({"summary": "List chats"}));
+        assert_eq!(a.description, "List chats");
+        let a = lower(json!({"description": "Lists chats."}));
+        assert_eq!(a.summary, None);
+        assert_eq!(a.label_template(), "Lists chats.");
     }
 }
 
