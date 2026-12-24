@@ -156,6 +156,8 @@ the GitHub button on `/auth/providers` only once both are populated.
 | `memorystore` | (Optional) Memorystore for Valkey 9.1 over Private Service Connect, IAM auth + TLS on; the API and shortener SAs get `memorystore.dbConnectionUser` on the instance and the server CA is published to Secret Manager. `TF_VAR_cache_instance_name` swaps instances without downtime. See [docs/runbooks/memorystore-valkey.md](../docs/runbooks/memorystore-valkey.md) |
 | `cloud-run-shortener` | (Optional) oversla.sh URL shortener |
 | `cloud-run-overfwd` | (Optional) Shared overfwd Mailbox Gateway behind `services/email.yaml` — see [docs/runbooks/mailbox-gateway.md](../docs/runbooks/mailbox-gateway.md) |
+| `cloud-run-mcp-gateway` | (Optional, `hosted_mcp_gateways`, per-entry `enabled`) Shared WhatsApp / Telegram MCP gateway — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md) |
+| `cloud-sql-gateways` | (Optional, any gateway with `database = true`) Separate Cloud SQL instance for gateway state, one database + user + DSN secret per gateway — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md#shared-gateway-database) |
 | `audit-logging` | Data Access audit logs, a retained (and in prod **locked**) audit log bucket + sink, and an alert on unexpected secret reads — see [Audit logging](#audit-logging-casa-671) |
 
 ### Mailbox Gateway (overfwd)

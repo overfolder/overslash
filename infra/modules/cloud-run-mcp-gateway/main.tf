@@ -41,7 +41,7 @@ variable "name" {
 
 variable "service_account_email" {
   type        = string
-  description = "The gateway's own identity. It has no project roles, and reads only the secrets in `key_secret_id` and `env_secrets`."
+  description = "The gateway's own identity. Its only project role is `cloudsql.client` conditioned on `cloud_sql_instance`, when set; it reads only the secrets in `key_secret_id` and `env_secrets`."
 }
 
 variable "image" {
@@ -131,8 +131,32 @@ variable "domain" {
   }
 }
 
+variable "cloud_sql_instance" {
+  type = object({
+    name            = string
+    connection_name = string
+  })
+  default     = null
+  description = "Shared gateway database instance (modules/cloud-sql-gateways), mounted at /cloudsql. Null = no Cloud SQL volume and no `cloudsql.client` grant."
+}
+
 locals {
   env_secrets = merge({ (var.key_env) = var.key_secret_id }, var.env_secrets)
+}
+
+# `cloudsql.client` conditioned on the gateway instance alone, so this identity
+# cannot open the API's instance through the Auth Proxy.
+resource "google_project_iam_member" "sql_client" {
+  count = var.cloud_sql_instance == null ? 0 : 1
+
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${var.service_account_email}"
+
+  condition {
+    title      = "${var.cloud_sql_instance.name} only"
+    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${var.project_id}/instances/${var.cloud_sql_instance.name}\""
+  }
 }
 
 # One grant per secret (CASA 6.7.1, docs/compliance/casa/secrets-access-policy.md).
@@ -168,8 +192,28 @@ resource "google_cloud_run_v2_service" "gateway" {
     # session store it needs (Cloud SQL, GCS) is reached over its public,
     # IAM- or password-authenticated endpoint, never through our VPC.
 
+    # Cloud SQL Auth Proxy socket for the shared gateway database. Reaches the
+    # instance over its public IP, so it needs no VPC connector.
+    dynamic "volumes" {
+      for_each = var.cloud_sql_instance == null ? [] : [1]
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [var.cloud_sql_instance.connection_name]
+        }
+      }
+    }
+
     containers {
       image = var.image
+
+      dynamic "volume_mounts" {
+        for_each = var.cloud_sql_instance == null ? [] : [1]
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
 
       ports {
         container_port = var.port
@@ -233,7 +277,10 @@ resource "google_cloud_run_v2_service" "gateway" {
     percent = 100
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.env_secrets]
+  depends_on = [
+    google_secret_manager_secret_iam_member.env_secrets,
+    google_project_iam_member.sql_client,
+  ]
 }
 
 resource "google_cloud_run_domain_mapping" "domain" {

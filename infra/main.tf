@@ -83,7 +83,7 @@ module "iam" {
 
   enable_shortener = var.enable_shortener
   enable_overfwd   = var.enable_overfwd
-  hosted_gateways  = toset(keys(var.hosted_mcp_gateways))
+  hosted_gateways  = toset(keys(local.hosted_mcp_gateways))
 
   depends_on = [google_project_service.apis]
 }
@@ -121,7 +121,7 @@ module "artifact_registry" {
   # puts them where Container Scanning can see them.
   enable_docker_hub_remote = (
     var.enable_overfwd || var.enable_metrics_sidecar
-    || anytrue([for g in values(var.hosted_mcp_gateways) : g.image_from_docker_hub])
+    || anytrue([for g in values(local.hosted_mcp_gateways) : g.image_from_docker_hub])
   )
 
   # Scanning is on before anything is pulled through the mirror: the API's
@@ -161,7 +161,7 @@ module "secret_manager" {
   pagerduty_enabled = var.pagerduty_enabled
   pubsub_api        = google_project_service.pubsub.service
 
-  hosted_gateways = toset(keys(var.hosted_mcp_gateways))
+  hosted_gateways = toset(keys(local.hosted_mcp_gateways))
 
   depends_on = [google_project_service.apis]
 }
@@ -352,7 +352,7 @@ module "cloud_run" {
   # gateway's own domain — the same domain its template URL is derived from
   # just below, so the two cannot drift (the D44 lesson).
   platform_gateways = {
-    for k, g in var.hosted_mcp_gateways : k => {
+    for k, g in local.hosted_mcp_gateways : k => {
       secret_name   = "${k}_gateway_key"
       host          = g.domain
       key_secret_id = module.secret_manager.hosted_gateway_key_secret_ids[k]
@@ -361,7 +361,7 @@ module "cloud_run" {
 
   template_vars = merge(
     var.enable_overfwd && var.overfwd_domain != "" ? { MAILBOX_HOST = var.overfwd_domain } : {},
-    { for k, g in var.hosted_mcp_gateways : "${upper(k)}_MCP_URL" => "https://${g.domain}/mcp" },
+    { for k, g in local.hosted_mcp_gateways : "${upper(k)}_MCP_URL" => "https://${g.domain}/mcp" },
     var.template_vars,
   )
 
@@ -698,13 +698,38 @@ module "cloud_run_overfwd" {
   ]
 }
 
+# --- Shared gateway database (optional) ---
+#
+# One Cloud SQL instance for every hosted gateway that sets `database = true`,
+# with a database, user and DSN secret per gateway. Separate from the API's
+# instance; see the module header for why.
+module "gateway_db" {
+  count = length(local.gateway_db_keys) > 0 ? 1 : 0
+
+  source      = "./modules/cloud-sql-gateways"
+  project_id  = var.project_id
+  region      = var.region
+  base_prefix = local.base_prefix
+
+  gateways     = local.gateway_db_keys
+  tier         = var.gateway_db.tier
+  disk_size_gb = var.gateway_db.disk_size_gb
+  zone         = var.gateway_db.zone
+
+  public_ip_allowed = !var.use_private_vpc
+
+  rotation = module.secret_manager.rotation["database"]
+
+  depends_on = [google_project_service.apis]
+}
+
 # --- Platform-hosted MCP gateways (optional) ---
 #
 # The shared WhatsApp / Telegram servers (hosted-runtimes.md, Phase 0). Like
 # overfwd: images we deploy but do not build here, digest-pinned, not attached
 # to the VPC, each with its own role-less identity.
 module "cloud_run_mcp_gateway" {
-  for_each = var.hosted_mcp_gateways
+  for_each = local.hosted_mcp_gateways
 
   source      = "./modules/cloud-run-mcp-gateway"
   project_id  = var.project_id
@@ -721,7 +746,14 @@ module "cloud_run_mcp_gateway" {
   key_env       = each.value.key_env
   key_secret_id = module.secret_manager.hosted_gateway_key_secret_ids[each.key]
   env           = each.value.env
-  env_secrets   = each.value.env_secrets
+  env_secrets = merge(
+    each.value.env_secrets,
+    each.value.database ? { (each.value.database_env) = module.gateway_db[0].dsn_secret_ids[each.key] } : {},
+  )
+  cloud_sql_instance = each.value.database ? {
+    name            = module.gateway_db[0].instance_name
+    connection_name = module.gateway_db[0].connection_name
+  } : null
   cpu           = each.value.cpu
   memory        = each.value.memory
   min_instances = each.value.min_instances

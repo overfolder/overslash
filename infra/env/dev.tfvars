@@ -109,6 +109,29 @@ enable_dns    = false
 enable_overfwd = true
 overfwd_domain = "mailbox.dev.overslash.com"
 
+# Shared WhatsApp MCP gateway behind `services/whatsapp.yaml`
+# (docs/runbooks/hosted-gateways.md). Off until the first apply: flip BOTH
+# switches to true. `database = true` creates the shared gateway Cloud SQL
+# instance (db-f1-micro, never stopped at night) with a `whatsapp` database,
+# user and DSN secret. Turning `enabled` back off later keeps the database,
+# so paired sessions survive. Needs a manual
+# `whatsapp-mcp.dev CNAME ghs.googlehosted.com` at the registrar.
+hosted_mcp_gateways = {
+  whatsapp = {
+    enabled  = false
+    database = false
+    domain   = "whatsapp-mcp.dev.overslash.com"
+    image    = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
+    env = {
+      SESSION_IDLE_TTL = "720h"
+      MAX_SESSIONS     = "200"
+      MEDIA_MAX_BYTES  = "104857600"
+      MEDIA_TTL        = "24h"
+      LOCK_WAIT        = "2m"
+    }
+  }
+}
+
 # Use the prod oversla.sh shortener instead of spinning up a local one.
 # The API key is copied from prod:
 #   gcloud secrets versions access latest --secret=overslash-prod-shortener-api-key --project=overslash | \
