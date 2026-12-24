@@ -42,20 +42,23 @@ x-overslash-mcp:
   #   that sets no `url` of its own then lands there: Overslash mints the
   #   instance's session token (`generate`), the gateway creates the session
   #   on first sight, and `whatsapp_gateway_key` rides in X-Gateway-Key, filled
-  #   from the platform (pinned to that host) unless the org stores its own.
+  #   from the platform (pinned to that host). On that host the platform key
+  #   wins over any vault copy.
   #
   # • Self-hosted. Unset, `url` is null (D44's `?` form) and the operator
   #   supplies both when creating the instance —
   #     url        — their own whatsapp-mcp-docker endpoint (e.g. https://host/mcp — plain http is refused)
-  #     secret_name — vault key holding the session token. On ≥ 0.9 any
-  #                   32+ character URL-safe string works: the container
-  #                   opens the session on first use. On 0.8 it is the token
-  #                   `POST /sessions` returned.
-  #   0.9 refuses every request without its GATEWAY_KEY: store it as
+  #     secret_name — vault key holding the session token.
+  #   A ≥ 0.10 container started with only AUTH_TOKEN (personal mode) serves
+  #   one session behind that token: store AUTH_TOKEN as the session token and
+  #   no gateway key. A multi-session container (≥ 0.9, GATEWAY_KEY set)
+  #   accepts any 32+ character URL-safe token and opens the session on first
+  #   use; it refuses every request without its GATEWAY_KEY, so store that as
   #   `whatsapp_gateway_key` (personal or org vault) and it rides in
-  #   X-Gateway-Key. The platform key never goes to a self-hosted URL — it is
-  #   pinned to the hosted gateway's host. With no key stored the header is
-  #   left out (`optional`), which only a 0.8 container accepts.
+  #   X-Gateway-Key. On 0.8 the token is the one `POST /sessions` returned.
+  #   The platform key never goes to a self-hosted URL — it is pinned to the
+  #   hosted gateway's endpoint. With no key stored the header is left out
+  #   (`optional`), which personal mode and 0.8 accept.
   url: ${WHATSAPP_MCP_URL?}
   auth:
     kind: bearer

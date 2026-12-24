@@ -46,11 +46,11 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
   (SQLite on Cloud Run loses every session on restart) or without
   `env.SESSION_IDLE_TTL`.
 - Rolling deploys: the runtime allows one process per store and Cloud Run
-  starts the new revision before stopping the old one. Set `LOCK_WAIT` (from
-  the whatsapp-mcp-docker release carrying #83) so the new revision serves
+  starts the new revision before stopping the old one. Set `LOCK_WAIT`
+  (whatsapp-mcp-docker ≥ 0.10.0) so the new revision serves
   `/healthz`, waits for the lock and takes over when the old one stops;
   without it the new revision exits and the deploy fails.
-- `OPERATOR_KEY` (from the release carrying whatsapp-mcp-docker#84) turns
+- `OPERATOR_KEY` (whatsapp-mcp-docker ≥ 0.10.0) turns
   on `GET`/`DELETE /sessions`, guarded by that key alone, which the API never
   holds. Without it the routes do not exist. Create the GSM secret by hand;
   only operators read it.
@@ -59,17 +59,17 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
 hosted_mcp_gateways = {
   whatsapp = {
     domain = "whatsapp-mcp.dev.overslash.com"
-    image  = "angelmanuel/whatsapp-mcp@sha256:<0.9.x digest>"
+    image  = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
     env = {
       SESSION_IDLE_TTL = "720h"       # required by the root module
       MAX_SESSIONS     = "200"        # default 20 is a single-user figure
       MEDIA_MAX_BYTES  = "104857600"  # media sits on the in-memory disk
       MEDIA_TTL        = "24h"
-      LOCK_WAIT        = "2m"         # whatsapp-mcp-docker#83: rolling deploys
+      LOCK_WAIT        = "2m"         # rolling deploys
     }
     env_secrets = {
       DATABASE_URL = "overslash-dev-whatsapp-gateway-db-url"  # required by the root module
-      OPERATOR_KEY = "overslash-dev-whatsapp-gateway-operator-key" # whatsapp-mcp-docker#84
+      OPERATOR_KEY = "overslash-dev-whatsapp-gateway-operator-key" # optional: operator API
     }
   }
 }
@@ -77,12 +77,15 @@ hosted_mcp_gateways = {
 
 ## WhatsApp: runtime requirements
 
-Use **whatsapp-mcp-docker ≥ 0.9.0**. Earlier releases are not safe to host:
+Use **whatsapp-mcp-docker ≥ 0.10.0** (0.10.0 digest above; use the
+distroless image, not `-slim`). 0.9.0 can no longer connect to WhatsApp
+(405 client outdated) and lacks `LOCK_WAIT`, so rolling deploys fail. Releases
+before 0.9 are not safe to host:
 0.8 ignores `GATEWAY_KEY`, leaves its `/sessions` admin API anonymous unless
 `ADMIN_TOKEN` is set, and answers `401` to the tokens Overslash mints because
 it only knows sessions created through that admin API.
 
-0.9.0 behaviour this deployment relies on:
+Behaviour this deployment relies on:
 
 - Refuses to start in HTTP mode without `GATEWAY_KEY` (≥ 32 characters).
   Every route except `/healthz` answers `401 gateway_key` without it, including
@@ -98,7 +101,11 @@ it only knows sessions created through that admin API.
   unpaired session under the same token. Overslash also calls it
   (`auth.release_tool`) when the instance is deleted.
 - Operators: `GET /sessions` and `DELETE /sessions/{id}`, with
-  `OPERATOR_KEY` as the bearer token. `ADMIN_TOKEN` is gone; setting it stops startup.
+  `OPERATOR_KEY` as the bearer token and no gateway key. Without
+  `OPERATOR_KEY` both answer `404`. `/healthz` shows session counts only to
+  that bearer. `ADMIN_TOKEN` is gone; setting it stops startup.
+- Do not set `AUTH_TOKEN` on the hosted gateway: that is the one-session
+  personal mode.
 
 ## Smoke test
 
@@ -106,7 +113,7 @@ it only knows sessions created through that admin API.
 KEY=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-key)
 URL=https://whatsapp-mcp.dev.overslash.com
 OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
-curl -s -o /dev/null -w '%{http_code}\n' $URL/sessions                          # 401: no anonymous access
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp                       # 401: no anonymous access
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key
 curl -s -H "Authorization: Bearer $OP" $URL/sessions | jq '.sessions | length'
 ```
