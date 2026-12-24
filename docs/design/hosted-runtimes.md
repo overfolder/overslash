@@ -88,10 +88,10 @@ commits to:
    page.
 6. **Garbage collection.** Sessions that were never paired, or that have been
    logged out or idle for N days, are deleted server-side, much like
-   fast-mcp-telegram's `TELEGRAM_INACTIVE_SESSION_DAYS`. Overslash does not
-   call the runtime when an instance is deleted. This makes orphaned sessions
-   a retention problem, not a security one, because a session is reachable
-   only with both keys.
+   fast-mcp-telegram's `TELEGRAM_INACTIVE_SESSION_DAYS`. When an instance is
+   deleted, Overslash calls the template's `auth.release_tool` once,
+   best-effort, so a deleted instance does not leave a linked phone behind;
+   the idle sweep is the backstop for sessions that call misses.
 7. **Store only token hashes**, so a database dump yields no usable tokens.
 8. **Exactly one live connection per session.** If Cloud Run runs more than
    one instance, the runtime must lease each session to one of them (for
@@ -103,16 +103,19 @@ commits to:
 - **Platform credentials for several hosts.** D39's single
   `OVERSLASH_PLATFORM_GATEWAY_{SECRET_NAME,HOST,KEY}` triple becomes a list.
   The unsuffixed triple still works, and each extra entry is
-  `OVERSLASH_PLATFORM_GATEWAY_<ID>_{SECRET_NAME,HOST,KEY}`. Every entry stays
-  pinned to its own host. D39 said "generalise when a second one appears", and
+  `OVERSLASH_PLATFORM_GATEWAY_<ID>_{SECRET_NAME,HOST,KEY,TEMPLATE}`. Every
+  entry stays pinned to its own host *and* bound to the shipped template it
+  serves (`TEMPLATE`, defaulting to the lowercased id; `email` for the
+  unsuffixed triple). D39 said "generalise when a second one appears", and
   now two have.
 - **An MCP gateway header.** `x-overslash-mcp.auth` (kind `bearer`) gains an
   optional `gateway` block:
   `{ header: X-Gateway-Key, default_secret_name: whatsapp_gateway_key, optional: true }`.
-  The value follows the cascade overfwd's `gateway` scheme uses: the org vault
-  first (only on URLs the org tier points at, per `OrgVaultGate`), then the
-  platform rung (host-pinned), then the header is left out. A self-hosted,
-  single-tenant container therefore keeps working unchanged.
+  On the platform's own gateway (admitted by `platform_gate`, see Safety) the
+  value is the platform key and nothing else. Anywhere else it follows the
+  org-source cascade: the owner's copy, then the org vault (only on URLs the
+  org tier points at, per `OrgVaultGate`), then the header is left out. A
+  self-hosted, single-tenant container therefore keeps working unchanged.
 - **Generated session tokens.** `x-overslash-mcp.auth.generate: true` means
   that an instance created with no `secret_name` and no URL of its own gets a
   fresh random token. The token is written to the owner's vault and bound as
@@ -122,8 +125,8 @@ commits to:
   `url: ${WHATSAPP_MCP_URL?}` and `telegram.yaml` sets
   `url: ${TELEGRAM_MCP_URL?}`. The `?` form (D44) means that leaving the
   variable unset reproduces today's "bring your own URL" template exactly.
-- **Terraform.** A generic Cloud Run gateway module is instantiated per hosted
-  runtime (`enable_whatsapp_gateway`, `enable_telegram_gateway`), with digest
+- **Terraform.** A generic Cloud Run gateway module is instantiated per entry
+  of the `hosted_mcp_gateways` map (keys `whatsapp`, `telegram`), with digest
   pins, a Terraform-generated key in Secret Manager, a domain mapping, and the
   matching `OVERSLASH_PLATFORM_GATEWAY_<ID>_*` and
   `OVERSLASH_TEMPLATE_VAR_*` env vars on the API, all derived from one domain
@@ -144,7 +147,9 @@ pair
 use
   └─ every MCP call carries the same two headers
 delete instance
-  └─ the vault secret goes with the instance; the runtime GCs the orphaned session later
+  └─ template's auth.release_tool (whatsapp: session_close) called once, best-effort,
+     with the instance's token + the platform key → the runtime unlinks and wipes the session
+  └─ then the minted vault secret is released; the runtime's idle sweep is the backstop
 ```
 
 The user never sees either key. The token sits in the vault like any other
@@ -155,13 +160,34 @@ instance secret, so it rotates, versions and audits the same way.
 - **Both keys are needed.** A leaked gateway key reaches no tenant's data. A
   leaked session token is useless without the gateway key. Both together
   expose exactly one session.
-- **Host pinning.** The platform key is only ever sent to its own host. An org
-  that points its instances at a self-hosted gateway, or at an attacker's,
-  receives nothing.
-- **Isolation.** Tenants are separated by the runtime's own code, the same
-  trust model as overfwd. Cloud Run's sandbox, the role-less service account
-  and the missing VPC connector keep a compromised runtime away from
-  everything else.
+- **Bound to the shipped template, not just the host** (`platform_gate`,
+  amending D39). The platform key is released only for an instance whose
+  template folds down to the shipped one (the global, or an org/user layer
+  *derived* from it — a delta cannot change auth or rebind an operation),
+  only on the exact endpoint that template declares, and — for HTTP — only for
+  its own actions. A tenant-authored template that names
+  `whatsapp_gateway_key` and points at the gateway, an instance `url` that
+  keeps the host but changes the path (`/sessions`), a layer extension action
+  and the raw "service + HTTP verb" shape all get nothing. An org that points
+  its instances at a self-hosted gateway, or at an attacker's, receives
+  nothing, as before.
+- **Platform key first on the platform gateway.** It has one key, so a vault
+  copy of the same name is never sent there.
+- **Minted tokens only.** On the platform gateway an `auth.generate` instance
+  must use the token Overslash minted; a hand-picked one is refused, since the
+  gateway selects the tenant by token alone.
+- **Operator routes behind their own key.** whatsapp-mcp-docker's
+  `OPERATOR_KEY` (whatsapp-mcp-docker ≥ 0.10.0) turns on `/sessions`
+  behind a key of its own that Overslash never holds; unset, they do not exist.
+- **Isolation.** Tenants are separated by the runtime's own code, as in
+  overfwd, but the stakes differ: overfwd holds nothing at rest, while a
+  hosted runtime holds every tenant's linked-device keys and message cache.
+  A compromised runtime or its session store exposes every paired session,
+  not just the requests in flight. Cloud Run's sandbox, the role-less service
+  account and the missing VPC connector keep a compromised runtime away from
+  everything else; the session store's DSN is a production credential.
+- **One key per gateway.** WhatsApp and Telegram each get their own gateway
+  key and platform credential, so one leaked key opens one gateway.
 - **Fairness.** Each runtime caps sessions per gateway key and per process.
   Per-org caps on hosted instances belong to the quota work in Phase 1, and
   Phase 0 relies on the runtime's own caps.
@@ -171,8 +197,9 @@ instance secret, so it rotates, versions and audits the same way.
 - Pairing in the dashboard. The generic pairing panel (declared in the
   template's YAML, see Phase 1) is wanted, but it does not block Phase 0.
   Until it lands, agents can drive `pairing_start` themselves.
-- Telegram's fork: pairing tools over QR login, object-storage sessions, lazy
-  creation.
+- Telegram's fork: gateway key, lazy creation, pairing and session-closing
+  tools, hashed tokens at rest. Upstream already has QR login (web only) and
+  S3 session storage; the gap list is in the runbook.
 
 ---
 

@@ -9,7 +9,9 @@
 
 use uuid::Uuid;
 
-use overslash_core::types::{AuthHeader, McpAuth, McpSpec, ServiceDefinition};
+use overslash_core::types::{
+    AuthHeader, McpAuth, McpGateway, McpSpec, SecretNamespace, ServiceDefinition,
+};
 use overslash_db::repos::connection::ConnectionRow;
 use overslash_db::repos::service_instance::ServiceInstanceRow;
 use overslash_db::scopes::{OrgScope, UserScope};
@@ -165,6 +167,9 @@ pub(crate) async fn resolve_effective_mcp(
         McpAuth::None => McpAuth::None,
         McpAuth::Bearer {
             secret_name: tpl_sn,
+            generate: tpl_generate,
+            gateway: tpl_gw,
+            ..
         } => {
             // The instance's binding is a secret path under the read rule; a
             // template default is a bare name, read in the instance's own
@@ -172,24 +177,30 @@ pub(crate) async fn resolve_effective_mcp(
             //
             // An org-vault binding rides only to the URL the org/global tier
             // of the template points at (`OrgVaultGate`) — never to one the
-            // owner of a user-level instance chose.
-            let path = match (instance.secret_name.as_deref(), tpl_sn.as_deref()) {
-                (Some(bound), _) => {
-                    let gate = crate::services::secret_paths::OrgVaultGate::for_instance(
+            // owner of a user-level instance chose. The gateway key below is
+            // gated the same way, so the gate is built once for both.
+            let gate = if instance.secret_name.is_some() || tpl_gw.is_some() {
+                Some(
+                    crate::services::secret_paths::OrgVaultGate::for_instance(
                         state.db(ext),
                         &state.registry,
                         instance,
                         Some(url.trim_end_matches('/')),
                         mcp_base,
                     )
-                    .await?;
-                    crate::services::secret_paths::readable_slot_binding(
-                        instance.owner_identity_id,
-                        bound,
-                        &gate,
-                        None,
-                    )
-                }
+                    .await?,
+                )
+            } else {
+                None
+            };
+            let path = match (instance.secret_name.as_deref(), tpl_sn.as_deref()) {
+                (Some(bound), _) => crate::services::secret_paths::readable_slot_binding(
+                    instance.owner_identity_id,
+                    bound,
+                    gate.as_ref()
+                        .expect("gate is built whenever a binding exists"),
+                    None,
+                ),
                 (None, Some(default)) => Some(
                     overslash_core::types::SecretNamespace::from_owner(instance.owner_identity_id)
                         .path(default),
@@ -210,8 +221,18 @@ pub(crate) async fn resolve_effective_mcp(
                     .await);
                 }
             };
+            let gateway = match (tpl_gw, gate.as_ref()) {
+                (Some(g), Some(gate)) => {
+                    resolve_mcp_gateway(state, scope, instance, g, &url, gate, *tpl_generate)
+                        .await?
+                }
+                _ => None,
+            };
             McpAuth::Bearer {
                 secret_name: Some(sn),
+                generate: false,
+                release_tool: None,
+                gateway,
             }
         }
         McpAuth::OAuth { provider, scopes } => {
@@ -274,4 +295,202 @@ pub(crate) async fn resolve_effective_mcp(
         connection_id,
         principal,
     })
+}
+
+/// Where an MCP gateway key (`McpGateway`) comes from for one call, as the
+/// resolved copy the executor reads at send time: `default_secret_name` then
+/// holds a qualified secret path, `platform` names the shipped template the
+/// platform credential was admitted for, and `platform_only` says the vault is
+/// not consulted at all.
+///
+/// - **The platform's own gateway** (`platform_gate::admit`: the instance's
+///   template folds down to the shipped template the key is bound to, and the
+///   call lands on that template's own `mcp.url`): the platform key, and only
+///   it. A vault copy of the same name cannot be right there — the gateway
+///   has one key per deployment — and must not be sent to a host its owner
+///   did not choose. For a template that mints its bearer (`generate`), the
+///   instance must also be using the minted token: the gateway keys tenants
+///   on that token alone, so a hand-picked one is a session selector its
+///   owner chose, possibly someone else's.
+/// - **Anywhere else** (a self-hosted gateway): the cascade an org-source
+///   credential slot uses — the owner's own copy of the name, then the org
+///   vault where [`OrgVaultGate`](crate::services::secret_paths::OrgVaultGate)
+///   admits it. Never the platform key.
+///
+/// `None` when nothing can supply an *optional* key: the header is simply not
+/// sent, which is what a self-hosted single-tenant server expects.
+pub(crate) async fn resolve_mcp_gateway(
+    state: &AppState,
+    scope: &OrgScope,
+    instance: &ServiceInstanceRow,
+    gw: &McpGateway,
+    url: &str,
+    gate: &crate::services::secret_paths::OrgVaultGate,
+    generate: bool,
+) -> Result<Option<McpGateway>, AppError> {
+    use crate::services::secret_paths::{MCP_GATEWAY_SLOT, org_default_candidates};
+
+    let resolved = |path: overslash_core::types::SecretPath,
+                    platform_only: bool,
+                    platform: Option<String>| McpGateway {
+        header: gw.header.clone(),
+        default_secret_name: path.to_canonical(),
+        optional: gw.optional,
+        platform_only,
+        platform,
+    };
+
+    let admitted = crate::services::platform_gate::admit(
+        state,
+        scope.db(),
+        instance,
+        &gw.default_secret_name,
+        Some(url),
+        mcp_base,
+    )
+    .await?;
+    if let Some(template) = admitted {
+        if generate && !crate::services::platform_services::uses_minted_session_token(instance) {
+            return Err(AppError::BadRequest(format!(
+                "this `{}` instance points at the platform-hosted gateway with a token it \
+                 chose; recreate it without a URL or secret so Overslash mints its session \
+                 token",
+                instance.template_key
+            )));
+        }
+        return Ok(Some(resolved(
+            SecretNamespace::Org.path(&*gw.default_secret_name),
+            true,
+            Some(template),
+        )));
+    }
+
+    let candidates = org_default_candidates(
+        instance.owner_identity_id,
+        MCP_GATEWAY_SLOT,
+        &gw.default_secret_name,
+        gate,
+    );
+    for path in &candidates {
+        if scope.get_current_secret_value(path).await?.is_some() {
+            return Ok(Some(resolved(path.clone(), false, None)));
+        }
+    }
+    if gw.optional {
+        return Ok(None);
+    }
+    // Required and absent everywhere: bind where the operator should put it,
+    // so the send-time error names a vault they can actually write to.
+    let fallback = candidates.last().cloned().unwrap_or_else(|| {
+        SecretNamespace::from_owner(instance.owner_identity_id).path(&*gw.default_secret_name)
+    });
+    Ok(Some(resolved(fallback, false, None)))
+}
+
+/// Close the upstream session behind an instance's minted bearer, through the
+/// tool its template names for that (`x-overslash-mcp.auth.release_tool`).
+/// Called when the instance is deleted, *before* the token itself is released
+/// (`platform_services::release_session_token`), because the call needs it.
+///
+/// Only a token Overslash minted and nothing else still uses: a token its
+/// owner chose, or one re-bound to another instance, keeps its session.
+/// Best-effort and bounded — a gateway that is down, slow or refuses must not
+/// keep the delete from completing; its own idle sweep is the backstop. The
+/// tool's arguments are always empty: the bearer is what names the session.
+///
+/// Returns whether the tool was called and reported success.
+pub(crate) async fn close_minted_session(
+    state: &AppState,
+    scope: &OrgScope,
+    instance: &ServiceInstanceRow,
+) -> bool {
+    match try_close_minted_session(state, scope, instance).await {
+        Ok(closed) => closed,
+        Err(e) => {
+            tracing::warn!(
+                service_instance_id = %instance.id,
+                error = %e,
+                "service delete: closing the upstream session failed"
+            );
+            false
+        }
+    }
+}
+
+async fn try_close_minted_session(
+    state: &AppState,
+    scope: &OrgScope,
+    instance: &ServiceInstanceRow,
+) -> Result<bool, AppError> {
+    let Some(token) = crate::services::platform_services::minted_session_binding(instance) else {
+        return Ok(false);
+    };
+    if !scope.list_services_using_secret(&token).await?.is_empty() {
+        return Ok(false);
+    }
+    let def = crate::services::platform_services::instance_template(
+        scope.db(),
+        &state.registry,
+        instance,
+    )
+    .await?;
+    let Some(McpSpec {
+        auth:
+            McpAuth::Bearer {
+                generate: true,
+                release_tool: Some(tool),
+                gateway,
+                ..
+            },
+        ..
+    }) = def.mcp.as_ref()
+    else {
+        return Ok(false);
+    };
+    let Some(url) = mcp_base(Some(instance), &def) else {
+        return Ok(false);
+    };
+    crate::services::outbound_tls::check_url(&url)?;
+    let gateway = match gateway {
+        Some(g) => {
+            let gate = crate::services::secret_paths::OrgVaultGate::for_instance(
+                scope.db(),
+                &state.registry,
+                instance,
+                Some(&url),
+                mcp_base,
+            )
+            .await?;
+            resolve_mcp_gateway(state, scope, instance, g, &url, &gate, true).await?
+        }
+        None => None,
+    };
+    let auth = McpAuth::Bearer {
+        secret_name: Some(token.to_canonical()),
+        generate: false,
+        release_tool: None,
+        gateway,
+    };
+    let no_args = serde_json::json!({});
+    let call = crate::services::mcp_caller::invoke(state, scope, &url, &auth, tool, &no_args, None);
+    match tokio::time::timeout(std::time::Duration::from_secs(10), call).await {
+        Ok(Ok(result)) => {
+            let is_error = serde_json::from_str::<serde_json::Value>(&result.body)
+                .ok()
+                .and_then(|v| v.get("is_error").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false);
+            if is_error {
+                tracing::warn!(
+                    service_instance_id = %instance.id,
+                    tool,
+                    "service delete: the release tool reported an error"
+                );
+            }
+            Ok(!is_error)
+        }
+        Ok(Err(e)) => Err(e.app),
+        Err(_) => Err(AppError::Internal(format!(
+            "release tool `{tool}` did not answer within 10s"
+        ))),
+    }
 }

@@ -38,7 +38,7 @@ pub(crate) const MAILBOX_PASS: &str = "app-password";
 const MAILBOX_BASIC: &str = "Basic dXNlckBleGFtcGxlLmNvbTphcHAtcGFzc3dvcmQ=";
 pub(crate) const GATEWAY_KEY: &str = "gw-secret-key";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Captured {
     pub(crate) path: String,
     pub(crate) authorization: Option<String>,
@@ -1619,11 +1619,12 @@ const PLATFORM_KEY: &str = "platform-gw-key";
 fn with_platform_gateway(mock_url: &str) -> impl FnOnce(&mut overslash_api::config::Config) {
     let mock_url = mock_url.to_string();
     move |cfg: &mut overslash_api::config::Config| {
-        cfg.platform_credential = Some(overslash_api::config::PlatformCredential {
+        cfg.platform_credentials = vec![overslash_api::config::PlatformCredential {
             secret_name: "overfwd_gateway_key".into(),
             host: PLATFORM_HOST.into(),
             value: PLATFORM_KEY.into(),
-        });
+            template: "email".into(),
+        }];
         cfg.service_base_overrides
             .insert(PLATFORM_HOST.into(), mock_url);
     }
@@ -1722,11 +1723,12 @@ async fn email_template_host_and_platform_key_follow_the_deployment_variable() {
         None,
         default_instance_body(),
         move |cfg: &mut overslash_api::config::Config| {
-            cfg.platform_credential = Some(overslash_api::config::PlatformCredential {
+            cfg.platform_credentials = vec![overslash_api::config::PlatformCredential {
                 secret_name: "overfwd_gateway_key".into(),
                 host: DEV_HOST.into(),
                 value: PLATFORM_KEY.into(),
-            });
+                template: "email".into(),
+            }];
             cfg.service_base_overrides
                 .insert(DEV_HOST.into(), gateway_url);
         },
@@ -1766,11 +1768,14 @@ async fn email_template_host_and_platform_key_follow_the_deployment_variable() {
     );
 }
 
-/// An org that stores its own `overfwd_gateway_key` wins. The rung is a
-/// fallback, not an override — otherwise an org could never rotate away from
-/// the platform key on its own deployment.
+/// On the platform's own gateway, the platform's key wins even over one the
+/// org stored under the same name. That gateway has exactly one key, so an
+/// org-stored value can only be wrong there — and it would be sent to a host
+/// the org never chose. An org rotating to its own key does so on its *own*
+/// deployment (`url` / `instance_defaults.url`), where the platform rung never
+/// opens and its vault copy is what is sent.
 #[tokio::test]
-async fn email_org_gateway_key_beats_the_platform_one() {
+async fn email_platform_key_beats_an_org_stored_one_on_the_platform_gateway() {
     let pool = common::test_pool().await;
     let (gateway_url, sink) = start_mock_overfwd().await;
     let secrets = [
@@ -1793,8 +1798,47 @@ async fn email_org_gateway_key_beats_the_platform_one() {
     let req = captured.first().expect("gateway saw no request");
     assert_eq!(
         req.authorization.as_deref(),
-        Some(&format!("Bearer {GATEWAY_KEY}")[..]),
-        "the org's own key must win over the platform fallback"
+        Some(&format!("Bearer {PLATFORM_KEY}")[..]),
+        "the platform gateway gets the platform's key, never an org copy"
+    );
+}
+
+/// The "service + HTTP verb" shape names a path of the caller's choosing, so
+/// it never carries the platform's key — only an action the shipped template
+/// declares does (`platform_gate`). Otherwise any path on the platform
+/// gateway would be reachable with it.
+#[tokio::test]
+async fn email_platform_gateway_key_never_rides_the_raw_verb_shape() {
+    let pool = common::test_pool().await;
+    let (gateway_url, sink) = start_mock_overfwd().await;
+    let (base, agent_key, _admin, _inst) = setup_email_instance_configured(
+        pool,
+        &MAILBOX_SECRETS,
+        None,
+        default_instance_body(),
+        with_platform_gateway(&gateway_url),
+    )
+    .await;
+
+    let _ = reqwest::Client::new()
+        .post(format!("{base}/v1/actions/call"))
+        .header("Authorization", format!("Bearer {agent_key}"))
+        .json(&json!({
+            "service": "email",
+            "method": "POST",
+            "path": "/email/search",
+            "body": "{}"
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let captured = sink.lock().unwrap().clone();
+    assert!(
+        captured
+            .iter()
+            .all(|r| r.authorization.as_deref() != Some(&format!("Bearer {PLATFORM_KEY}")[..])),
+        "the platform key rode a caller-chosen path: {captured:?}"
     );
 }
 

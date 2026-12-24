@@ -34,12 +34,42 @@ x-overslash-runtime: mcp
 servers: []
 paths: {}
 x-overslash-mcp:
-  # url and secret_name are not set here — operators must provide both when
-  # creating a service instance from this template:
-  #   url        — the hosted whatsapp-mcp-docker endpoint (e.g. https://host/mcp — plain http is refused)
-  #   secret_name — vault key that holds the container's AUTH_TOKEN bearer token
+  # Two ways to run this, picked per instance (hosted-runtimes.md, Phase 0):
+  #
+  # • Platform-hosted. A deployment that runs the shared multi-tenant
+  #   whatsapp gateway sets OVERSLASH_TEMPLATE_VAR_WHATSAPP_MCP_URL and the matching
+  #   platform credential (OVERSLASH_PLATFORM_GATEWAY_WHATSAPP_*). An instance
+  #   that sets no `url` of its own then lands there: Overslash mints the
+  #   instance's session token (`generate`), the gateway creates the session
+  #   on first sight, and `whatsapp_gateway_key` rides in X-Gateway-Key, filled
+  #   from the platform (pinned to that host). On that host the platform key
+  #   wins over any vault copy.
+  #
+  # • Self-hosted. Unset, `url` is null (D44's `?` form) and the operator
+  #   supplies both when creating the instance —
+  #     url        — their own whatsapp-mcp-docker endpoint (e.g. https://host/mcp — plain http is refused)
+  #     secret_name — vault key holding the session token.
+  #   A ≥ 0.10 container started with only AUTH_TOKEN (personal mode) serves
+  #   one session behind that token: store AUTH_TOKEN as the session token and
+  #   no gateway key. A multi-session container (≥ 0.9, GATEWAY_KEY set)
+  #   accepts any 32+ character URL-safe token and opens the session on first
+  #   use; it refuses every request without its GATEWAY_KEY, so store that as
+  #   `whatsapp_gateway_key` (personal or org vault) and it rides in
+  #   X-Gateway-Key. On 0.8 the token is the one `POST /sessions` returned.
+  #   The platform key never goes to a self-hosted URL — it is pinned to the
+  #   hosted gateway's endpoint. With no key stored the header is left out
+  #   (`optional`), which personal mode and 0.8 accept.
+  url: ${WHATSAPP_MCP_URL?}
   auth:
     kind: bearer
+    generate: true
+    # Deleting an instance closes its session upstream (unlinks the phone,
+    # wipes its data) instead of leaving it to the gateway's idle sweep.
+    release_tool: session_close
+    gateway:
+      header: X-Gateway-Key
+      default_secret_name: whatsapp_gateway_key
+      optional: true
   # Tools are authored inline (globals ship their tool list in-repo).
   # `autodiscover: true` lets `POST /v1/services/{id}/mcp/resync` populate the
   # *instance's* `discovered_tools` from a live tools/list; those are overlaid
@@ -84,6 +114,26 @@ x-overslash-mcp:
             default: 60
             description: "Max seconds to wait. 0 = return the latest cached event without blocking."
         required: []
+
+    # ── session lifecycle (whatsapp-mcp-docker ≥ 0.9, HTTP transport) ──
+    # Ends this instance's session on the gateway: unlinks the phone and
+    # deletes the session's data. The token stays in the vault, so the next
+    # call implicitly opens a fresh, unpaired session under it — closing is
+    # "forget this phone", not "delete the instance".
+    - name: session_close
+      risk: delete
+      description: "Close this WhatsApp session: unlink the paired phone and delete its cached chats, messages and media"
+      disclose:
+        - label: Effect
+          filter: 'if .arguments.confirm == true then "Unlinks the paired phone and deletes every cached chat, message and media file; pairing is needed again" else empty end'
+      input_schema:
+        type: object
+        properties:
+          confirm:
+            type: boolean
+            const: true
+            description: "Must be true. The session's linked device and all cached data are deleted; the next call starts a new, unpaired session that needs pairing again."
+        required: [confirm]
 
     # ── messaging ──
     - name: send_message

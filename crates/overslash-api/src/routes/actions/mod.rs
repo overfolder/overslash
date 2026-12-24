@@ -65,6 +65,7 @@ mod filter_apply;
 mod flags;
 mod hybrid;
 mod mcp_resolve;
+pub(crate) use mcp_resolve::close_minted_session;
 mod permission_gate;
 pub(crate) mod probe;
 mod replay_payload;

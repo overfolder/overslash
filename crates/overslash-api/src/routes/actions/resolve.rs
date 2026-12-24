@@ -145,6 +145,7 @@ pub(super) async fn resolve_request(
             &svc,
             &explicit_secrets,
             return_url_hint,
+            None,
         )
         .await?;
 
@@ -742,6 +743,7 @@ pub(super) async fn resolve_request(
             &svc,
             &explicit_secrets,
             return_url_hint,
+            Some(action_key),
         )
         .await?;
 
