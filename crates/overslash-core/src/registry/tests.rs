@@ -305,6 +305,22 @@ fn every_shipped_template_has_a_short_summary() {
 }
 
 #[test]
+fn shipped_whatsapp_approval_labels_are_one_short_line() {
+    // The label titles the approval. WhatsApp's descriptions are written for
+    // agents and run to a thousand characters, so a tool with a long one needs
+    // a `summary`.
+    let reg = ServiceRegistry::load_from_dir(&shipped_services_dir(), Vars::for_tests()).unwrap();
+    let whatsapp = reg.get("whatsapp").expect("whatsapp template registered");
+    for (key, action) in &whatsapp.actions {
+        let label = action.label_template();
+        assert!(
+            !label.contains('\n') && label.chars().count() <= 120,
+            "whatsapp '{key}' needs a short summary, its label is: {label:?}"
+        );
+    }
+}
+
+#[test]
 fn shipped_email_host_comes_from_the_deployment_variable() {
     // The whole point of D44: `hosts[0]` — which is what
     // `Config::platform_credential_for` compares the outgoing URL against

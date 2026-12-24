@@ -130,6 +130,7 @@ pub(super) fn allowed_plain(pos: Pos) -> Option<&'static [&'static str]> {
         Pos::McpAuth => &["kind", "secret_name", "provider", "scopes"],
         Pos::McpTool => &[
             "name",
+            "summary",
             "description",
             "disabled",
             "input_schema",
