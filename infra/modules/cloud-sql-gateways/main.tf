@@ -95,6 +95,10 @@ resource "google_sql_database_instance" "gateways" {
   deletion_protection = true
 
   settings {
+    # Cloud SQL defaults Postgres 18 to ENTERPRISE_PLUS, which only takes
+    # db-perf-optimized-N-* tiers. Enterprise keeps the shared-core tiers
+    # (db-f1-micro, db-g1-small) and matches the API's instance.
+    edition           = "ENTERPRISE"
     tier              = var.tier
     disk_size         = var.disk_size_gb
     disk_autoresize   = true
@@ -262,6 +266,10 @@ output "network_tag" {
 }
 
 output "dsn_secret_ids" {
-  description = "Gateway key → GSM secret ID of its DSN."
+  description = "Gateway key → GSM secret ID of its DSN. Known only once the version exists, so a gateway reading `latest` is created after it."
   value       = { for k, s in google_secret_manager_secret.dsn : k => s.secret_id }
+
+  # Cloud Run refuses a service whose secret has no version yet, and the
+  # version waits on the instance, its database and user.
+  depends_on = [google_secret_manager_secret_version.dsn]
 }
