@@ -91,7 +91,7 @@ hosted_mcp_gateways = {
 
 `infra/modules/cloud-sql-gateways/`, created when any entry sets
 `database = true` (on or off). Sized by `var.gateway_db`
-(`db-f1-micro`, 10 GB by default). Decision: D-NEXT in `DECISIONS.md`
+(`db-f1-micro`, 10 GB by default). Decision: D158 in `DECISIONS.md`
 (gateway state on its own private-IP instance).
 
 - Instance `overslash-{env}-gateway-db`, Postgres 18, **separate from the

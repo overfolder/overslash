@@ -3,7 +3,7 @@ name: Dependabot auto-merge
 # Turns on GitHub auto-merge for low-risk Dependabot PRs into `dev`; GitHub
 # then merges once the ruleset's required check (`ci-ok`) is green. Nothing is
 # merged here directly, so a red or cancelled CI run simply leaves the PR open.
-# Policy: DECISIONS.md D-NEXT.
+# Policy: DECISIONS.md D156.
 #
 # Eligible only when ALL of these hold:
 #   - the PR is Dependabot's own, targets `dev`, and belongs to one of the

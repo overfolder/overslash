@@ -18,7 +18,7 @@ permissions:
 # and a burst of merges (a Dependabot batch) only needs the newest tip tested,
 # so a new push cancels the in-progress run instead of queueing behind it.
 # Pushes to `master` (releases) are never cancelled, and merge-queue runs never
-# collide: `github.ref` is unique per merge-queue attempt. D-NEXT.
+# collide: `github.ref` is unique per merge-queue attempt. D156.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
