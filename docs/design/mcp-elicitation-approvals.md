@@ -14,6 +14,13 @@ still gets the `pending_approval` envelope whenever a dialog is not available or
 answered, and elicitation is the fast path layered on top for the clients that can render
 one.
 
+The dialog covers every tool that can hit a permission gap: `overslash_call` and
+`overslash_read`. A sensitive read (`sensitive-actions.md`) is the common case for the
+latter, and the one where a quick in-client answer matters most. Both tools share one
+fork (`routes/mcp/tools_call.rs::approval_or_render`), and the tool name is carried into
+the `requestState` digest and any URL-mode re-dispatch, so a read's retry stays a read:
+`overslash_read` still refuses non-read actions and `approval_id`.
+
 What changed since the original rejection is not client support — Claude Code has done
 form-mode elicitation since 2.1.76 — but the *failure mode*. The blocking objection was that
 elicitation's failure modes are heterogeneous and one of them is invisible. That was a fair
@@ -564,7 +571,7 @@ means on the wire, as Claude Code 2.1.282+ drives it (`routes/mcp/modern.rs`):
 2. **Capabilities per request.** Every request carries `clientCapabilities` in `_meta`; that
    is the authority for the request. They are also written to `oauth_mcp_clients` on
    discover and `tools/list`, for the dashboard.
-3. **The dialog is a multi round-trip request.** A gated `overslash_call` answers
+3. **The dialog is a multi round-trip request.** A gated `overslash_call` or `overslash_read` answers
    `resultType: "input_required"` with the decision form under `inputRequests.decision` and a
    signed `requestState`. The client shows the form, then **retries the same call** with
    `inputResponses` + the echoed `requestState`. The retry never re-dispatches: it verifies

@@ -173,6 +173,11 @@ Everything downstream is unchanged:
   include `"reason": "sensitive"` when sensitivity is the only reason the
   bypass didn't fire, so callers and the dashboard can explain why a read
   needed approval.
+- **In-client approval:** a sensitive read through `overslash_read` gets the
+  same MCP elicitation dialog as `overslash_call` (form on both protocol
+  eras, the URL-mode approval link when the form is unavailable), so the
+  reads most likely to need approval can be answered without leaving the
+  client. See `mcp-elicitation-approvals.md`.
 - **`/validate`:** `would_require_approval` reports the same reason.
 - **Audit:** audit rows record `sensitive`, so "every sensitive read by agent
   X last week" is a single filter.
