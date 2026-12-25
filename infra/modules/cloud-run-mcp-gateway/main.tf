@@ -123,7 +123,7 @@ variable "concurrency" {
 
 variable "domain" {
   type        = string
-  description = "Hostname for the Cloud Run domain mapping (e.g. `whatsapp-mcp.overslash.com`). Required: the API pins the platform key to this host. Needs a CNAME -> ghs.googlehosted.com and a verified apex."
+  description = "Hostname for the Cloud Run domain mapping (e.g. `whatsapp.mcp.overslash.com`). Required: the API pins the platform key to this host. Needs a CNAME -> ghs.googlehosted.com and a verified apex."
 
   validation {
     condition     = length(var.domain) > 0

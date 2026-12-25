@@ -94,7 +94,7 @@ overfwd_domain = "mailbox.overslash.com"
 
 # No hosted WhatsApp gateway in prod yet. To add one, copy dev's
 # `hosted_mcp_gateways.whatsapp` entry with the prod domain
-# (whatsapp-mcp.overslash.com): `database = true` puts its store on the
+# (whatsapp.mcp.overslash.com): `database = true` puts its store on the
 # private-IP gateway instance in this VPC.
 
 # oversla.sh shortener config
