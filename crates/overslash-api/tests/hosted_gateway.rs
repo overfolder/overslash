@@ -38,11 +38,19 @@ struct Seen {
     tool: Option<String>,
     authorization: Option<String>,
     gateway_key: Option<String>,
+    /// `params.arguments` of a `tools/call`, as the gateway received them.
+    arguments: Option<Value>,
 }
 
 type Sink = Arc<Mutex<Vec<Seen>>>;
 
-fn record(sink: &Sink, path: &str, tool: Option<&str>, headers: &HeaderMap) {
+fn record(
+    sink: &Sink,
+    path: &str,
+    tool: Option<&str>,
+    arguments: Option<&Value>,
+    headers: &HeaderMap,
+) {
     let h = |n: &str| {
         headers
             .get(n)
@@ -54,6 +62,7 @@ fn record(sink: &Sink, path: &str, tool: Option<&str>, headers: &HeaderMap) {
         tool: tool.map(str::to_string),
         authorization: h("authorization"),
         gateway_key: h("x-gateway-key"),
+        arguments: arguments.cloned(),
     });
 }
 
@@ -64,7 +73,13 @@ async fn mcp(State(sink): State<Sink>, headers: HeaderMap, Json(req): Json<Value
         .pointer("/params/name")
         .and_then(Value::as_str)
         .unwrap_or("");
-    record(&sink, "/mcp", (!tool.is_empty()).then_some(tool), &headers);
+    record(
+        &sink,
+        "/mcp",
+        (!tool.is_empty()).then_some(tool),
+        req.pointer("/params/arguments"),
+        &headers,
+    );
     let result = match (method, tool) {
         ("initialize", _) => json!({
             "protocolVersion": "2025-06-18",
@@ -93,7 +108,7 @@ async fn mcp(State(sink): State<Sink>, headers: HeaderMap, Json(req): Json<Value
 }
 
 async fn media(State(sink): State<Sink>, headers: HeaderMap) -> &'static [u8] {
-    record(&sink, "/media", None, &headers);
+    record(&sink, "/media", None, None, &headers);
     b"png"
 }
 
@@ -104,7 +119,7 @@ async fn elsewhere(
     uri: axum::http::Uri,
     headers: HeaderMap,
 ) -> axum::http::StatusCode {
-    record(&sink, uri.path(), None, &headers);
+    record(&sink, uri.path(), None, None, &headers);
     axum::http::StatusCode::NOT_FOUND
 }
 
@@ -718,4 +733,214 @@ async fn deleting_a_hosted_instance_closes_its_upstream_session() {
         .unwrap_or_else(|| panic!("session_close was called: {seen:?}"));
     assert_eq!(bearer_of(close), token);
     assert_eq!(close.gateway_key.as_deref(), Some(PLATFORM_KEY));
+}
+
+// ── Device name (`pairing_start.device_name`) ───────────────────────────────
+//
+// The name WhatsApp lists under Linked devices. It is instance-configurable,
+// so an org layer can brand every device its members pair. Precedence: caller
+// argument > instance config > org-layer default > the gateway's own
+// WHATSAPP_DEVICE_NAME (the argument is then omitted).
+
+impl Api {
+    /// An org layer over the shipped template that sets only
+    /// `instance_defaults` — no masks, no extensions.
+    async fn brand_devices(&self, device_name: &str) {
+        let resp = self
+            .admin_post(
+                "/v1/templates",
+                json!({
+                    "extends": "whatsapp",
+                    "key": "whatsapp",
+                    "delta": {
+                        "instance_defaults": { "config": { "device_name": device_name } }
+                    },
+                }),
+            )
+            .await;
+        assert_eq!(resp.status(), 200, "layer: {:?}", resp.text().await);
+    }
+
+    /// The arguments of the last `tools/call` of `tool` the gateway saw.
+    fn last_args(sink: &Sink, tool: &str) -> Value {
+        sink.lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|s| s.tool.as_deref() == Some(tool))
+            .unwrap_or_else(|| panic!("{tool} never reached the gateway"))
+            .arguments
+            .clone()
+            .unwrap_or_else(|| json!({}))
+    }
+}
+
+#[tokio::test]
+async fn the_template_offers_the_device_name_as_instance_config() {
+    let (stub, _sink) = start_stub().await;
+    let api = start_hosting(stub).await;
+    let detail: Value = api
+        .client
+        .get(format!("{}/v1/templates/whatsapp", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let params = detail["instance_config_params"].as_array().unwrap();
+    let field = params
+        .iter()
+        .find(|p| p["name"] == "device_name")
+        .unwrap_or_else(|| panic!("device_name missing: {params:?}"));
+    assert_eq!(field["type"], "string");
+    assert_eq!(field["required"], false);
+    assert!(
+        field["description"]
+            .as_str()
+            .unwrap()
+            .contains("WHATSAPP_DEVICE_NAME"),
+        "{field}"
+    );
+}
+
+#[tokio::test]
+async fn with_no_default_anywhere_the_gateway_names_the_device() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting(stub).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+
+    api.call("whatsapp", "pairing_start", json!({}), None).await;
+    let args = Api::last_args(&sink, "pairing_start");
+    assert!(
+        args.get("device_name").is_none(),
+        "the argument is left out so WHATSAPP_DEVICE_NAME applies: {args}"
+    );
+}
+
+/// The Overfolder case: an org layer that sets only the device name. It stays
+/// derived from the shipped template, so the platform key is still released.
+#[tokio::test]
+async fn an_org_layer_default_names_the_device_and_keeps_the_platform_key() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting(stub).await;
+    api.brand_devices("Overfolder").await;
+
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    api.call("whatsapp", "pairing_start", json!({}), None).await;
+
+    assert_eq!(
+        Api::last_args(&sink, "pairing_start")["device_name"],
+        "Overfolder"
+    );
+    let seen = sink.lock().unwrap().clone();
+    let call = seen
+        .iter()
+        .rev()
+        .find(|s| s.tool.as_deref() == Some("pairing_start"))
+        .unwrap();
+    assert_eq!(
+        call.gateway_key.as_deref(),
+        Some(PLATFORM_KEY),
+        "an instance_defaults-only layer is still derived: platform_gate holds"
+    );
+}
+
+#[tokio::test]
+async fn instance_config_and_caller_argument_each_beat_the_org_default() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting(stub).await;
+    api.brand_devices("Overfolder").await;
+
+    // Instance pin over the layer default.
+    let resp = api
+        .create(json!({
+            "name": "whatsapp",
+            "template_key": "whatsapp",
+            "config": { "device_name": "Support desk" },
+        }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    api.call("whatsapp", "pairing_start", json!({}), None).await;
+    assert_eq!(
+        Api::last_args(&sink, "pairing_start")["device_name"],
+        "Support desk"
+    );
+
+    // Caller argument over both.
+    api.call(
+        "whatsapp",
+        "pairing_start",
+        json!({ "device_name": "My laptop" }),
+        None,
+    )
+    .await;
+    assert_eq!(
+        Api::last_args(&sink, "pairing_start")["device_name"],
+        "My laptop"
+    );
+}
+
+/// The reviewer sees the name that will actually be sent, even when nobody
+/// typed it: the default is applied before the approval is minted.
+#[tokio::test]
+async fn the_approval_discloses_the_defaulted_device_name() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting(stub).await;
+    api.brand_devices("Overfolder").await;
+
+    // Not covered by `whatsapp:**`, so the call waits for approval.
+    let resp = api
+        .create(json!({ "name": "wa_review", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    let exec: Value = api
+        .client
+        .post(format!("{}/v1/actions/call", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .json(&json!({ "service": "wa_review", "action": "pairing_start", "params": {} }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(exec["status"], "pending_approval", "{exec}");
+    assert!(
+        sink.lock()
+            .unwrap()
+            .iter()
+            .all(|s| s.tool.as_deref() != Some("pairing_start")),
+        "nothing is sent before approval"
+    );
+
+    let approval: Value = api
+        .client
+        .get(format!(
+            "{}/v1/approvals/{}",
+            api.base,
+            exec["approval_id"].as_str().unwrap()
+        ))
+        .header("Authorization", format!("Bearer {}", api.admin_key))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let disclosed = approval["disclosed_fields"]
+        .as_array()
+        .unwrap_or_else(|| panic!("disclosed_fields missing: {approval}"));
+    let line = disclosed
+        .iter()
+        .find(|f| f["label"] == "Device name")
+        .unwrap_or_else(|| panic!("no Device name line: {disclosed:?}"));
+    assert_eq!(line["value"], "Overfolder");
 }
