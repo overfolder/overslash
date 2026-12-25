@@ -117,6 +117,8 @@ overfwd_domain = "mailbox.dev.overslash.com"
 # (no connector). Turning `enabled` back off later keeps the database,
 # so paired sessions survive. Needs a manual
 # `whatsapp.mcp.dev CNAME ghs.googlehosted.com` at the registrar.
+# Cloud Run IAM is on by default (`require_iam`): deploy an API build that
+# sends the ID token before applying, or set `require_iam = false` here.
 hosted_mcp_gateways = {
   whatsapp = {
     enabled  = true

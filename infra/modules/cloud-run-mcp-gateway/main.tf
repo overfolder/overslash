@@ -21,6 +21,9 @@
 #   always allocated, and by default exactly one instance runs. Two instances
 #   would both connect the same session until the runtime leases sessions
 #   between replicas. Raise `max_instances` only for a runtime that does.
+# - Cloud Run IAM is on by default (`require_iam`): only the API's service
+#   account may invoke the service, with an ID token for `https://<domain>`
+#   in `X-Serverless-Authorization`. The gateway key stays as the second layer.
 
 variable "project_id" {
   type = string
@@ -141,6 +144,17 @@ variable "vpc_egress" {
   description = "Direct VPC egress (private ranges only) to the shared gateway database's private IP. The tags carry the firewall that limits it to that address. Null = no VPC at all."
 }
 
+variable "require_iam" {
+  type        = bool
+  default     = true
+  description = "Cloud Run IAM in front of the gateway: only `invoker_service_account_email` may invoke it, with an ID token for `https://<domain>` (the service's custom audience) in X-Serverless-Authorization. false = public ingress, guarded by the gateway key alone."
+}
+
+variable "invoker_service_account_email" {
+  type        = string
+  description = "The API's service account: the only principal granted roles/run.invoker on this service when `require_iam` is on."
+}
+
 locals {
   env_secrets = merge({ (var.key_env) = var.key_secret_id }, var.env_secrets)
 }
@@ -156,11 +170,19 @@ resource "google_secret_manager_secret_iam_member" "env_secrets" {
 }
 
 resource "google_cloud_run_v2_service" "gateway" {
-  name                 = "${var.base_prefix}-${var.name}-gateway"
-  location             = var.region
-  project              = var.project_id
-  ingress              = "INGRESS_TRAFFIC_ALL"
-  invoker_iam_disabled = true
+  name     = "${var.base_prefix}-${var.name}-gateway"
+  location = var.region
+  project  = var.project_id
+  ingress  = "INGRESS_TRAFFIC_ALL"
+  # Off: anyone on the internet reaches the container, and X-Gateway-Key is
+  # the only barrier. On: Google rejects every request without an ID token
+  # of an invoker before it gets here. Cloud Run's own startup and liveness
+  # probes are internal and need no IAM.
+  invoker_iam_disabled = !var.require_iam
+  # The API calls the custom domain, not the run.app URL, so that is the
+  # audience it asks the metadata server for. Null when off, so a gateway
+  # that keeps IAM off plans no change.
+  custom_audiences = var.require_iam ? ["https://${var.domain}"] : null
 
   template {
     service_account = var.service_account_email
@@ -257,6 +279,17 @@ resource "google_cloud_run_v2_service" "gateway" {
   }
 
   depends_on = [google_secret_manager_secret_iam_member.env_secrets]
+}
+
+# The API's service account, on this one service only.
+resource "google_cloud_run_v2_service_iam_member" "api_invoker" {
+  count = var.require_iam ? 1 : 0
+
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.gateway.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.invoker_service_account_email}"
 }
 
 resource "google_cloud_run_domain_mapping" "domain" {

@@ -66,6 +66,7 @@ pub(super) fn parse_platform_credential(
     host: Option<&str>,
     value: Option<&str>,
     template: &str,
+    iam_audience: Option<&str>,
 ) -> Option<PlatformCredential> {
     let secret_name = secret_name.map(str::trim).filter(|s| !s.is_empty())?;
     let host = host.map(str::trim).filter(|s| !s.is_empty())?;
@@ -75,6 +76,10 @@ pub(super) fn parse_platform_credential(
         host: host.to_ascii_lowercase(),
         value: value.to_string(),
         template: template.to_string(),
+        iam_audience: iam_audience
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -96,7 +101,9 @@ pub(super) const PLATFORM_GATEWAY_PREFIX: &str = "OVERSLASH_PLATFORM_GATEWAY_";
 ///
 /// Two spellings, both a complete triple of `SECRET_NAME` / `HOST` / `KEY`,
 /// plus an optional `TEMPLATE` naming the shipped template the key serves
-/// (see [`PlatformCredential::template`]; defaults below):
+/// (see [`PlatformCredential::template`]; defaults below) and an optional
+/// `IAM_AUDIENCE`, set when the gateway sits behind Cloud Run IAM (see
+/// [`PlatformCredential::iam_audience`]):
 /// - the original unsuffixed `OVERSLASH_PLATFORM_GATEWAY_{SECRET_NAME,HOST,KEY}`
 ///   (D39's overfwd key — existing deployments keep working untouched), and
 /// - `OVERSLASH_PLATFORM_GATEWAY_<ID>_{SECRET_NAME,HOST,KEY}` for each further
@@ -111,13 +118,16 @@ pub(super) fn parse_platform_credentials(
     vars: impl IntoIterator<Item = (String, String)>,
 ) -> Vec<PlatformCredential> {
     use std::collections::BTreeMap;
-    // id ("" for the unsuffixed triple) → (secret_name, host, key, template)
-    let mut sets: BTreeMap<String, [Option<String>; 4]> = BTreeMap::new();
+    // id ("" for the unsuffixed triple) →
+    // (secret_name, host, key, template, iam_audience)
+    let mut sets: BTreeMap<String, [Option<String>; 5]> = BTreeMap::new();
     for (name, value) in vars {
         let Some(rest) = name.strip_prefix(PLATFORM_GATEWAY_PREFIX) else {
             continue;
         };
-        let (id, field) = if let Some(id) = rest.strip_suffix("SECRET_NAME") {
+        let (id, field) = if let Some(id) = rest.strip_suffix("IAM_AUDIENCE") {
+            (id, 4)
+        } else if let Some(id) = rest.strip_suffix("SECRET_NAME") {
             (id, 0)
         } else if let Some(id) = rest.strip_suffix("HOST") {
             (id, 1)
@@ -148,7 +158,7 @@ pub(super) fn parse_platform_credentials(
     }
 
     let mut out: Vec<PlatformCredential> = Vec::new();
-    for (id, [secret_name, host, key, template]) in sets {
+    for (id, [secret_name, host, key, template, iam_audience]) in sets {
         let template = template
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
@@ -158,6 +168,7 @@ pub(super) fn parse_platform_credentials(
             host.as_deref(),
             key.as_deref(),
             &template,
+            iam_audience.as_deref(),
         ) else {
             let label = if id.is_empty() {
                 "OVERSLASH_PLATFORM_GATEWAY_*".to_string()

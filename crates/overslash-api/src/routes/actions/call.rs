@@ -696,7 +696,7 @@ pub(super) async fn call_action_impl(
         return deferred::mint_http_download(&state, &ext, &scope, &action_req, d).await;
     }
 
-    let secret_values = crate::services::action_caller::resolve_credential_values(
+    let creds = crate::services::action_caller::resolve_credentials(
         &state,
         &scope,
         req.service.as_deref(),
@@ -705,13 +705,16 @@ pub(super) async fn call_action_impl(
     )
     .await?;
 
-    let (resolved_url, mut resolved_headers) = inject_secrets(&action_req, &secret_values)
+    let (resolved_url, mut resolved_headers) = inject_secrets(&action_req, &creds.values)
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     // Send-time merge of the live OAuth credential — the only point where
     // the token and the outgoing request meet.
     if let Some(ah) = &auth_header {
         resolved_headers.insert(ah.name.clone(), ah.value.clone());
     }
+    creds
+        .apply_serverless_auth(&state.config, &resolved_url, &mut resolved_headers)
+        .await?;
     // The inline caller's User-Agent, ahead of ours. One already on the request
     // (a Mode A header, a template's) is deliberate and stays as it is.
     if let Some(ua) = caller_ua.upstream_value()
@@ -750,7 +753,7 @@ pub(super) async fn call_action_impl(
 
     // Buffered call path (default). Echoed credentials are scrubbed on arrival.
     let scrubber =
-        credential_scrub::CredentialScrubber::injected(&secret_values, auth_header.as_ref());
+        credential_scrub::CredentialScrubber::injected(&creds.values, auth_header.as_ref());
     let mut result = match http_caller::call(
         &action_req.method,
         &resolved_url,

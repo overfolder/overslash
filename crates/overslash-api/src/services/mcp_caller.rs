@@ -83,6 +83,13 @@ pub async fn build_client(
         let name = reqwest::header::HeaderName::from_bytes(h.name.as_bytes()).map_err(|_| {
             AppError::Internal(format!("invalid MCP auth header name `{}`", h.name))
         })?;
+        // Only `resolve_headers` may set the platform gateway's IAM token.
+        if name.as_str() == crate::services::serverless_auth::HEADER {
+            return Err(AppError::BadRequest(format!(
+                "`{}` cannot carry an OAuth token",
+                h.name
+            )));
+        }
         let value = reqwest::header::HeaderValue::from_str(&h.value).map_err(|_| {
             AppError::Internal("resolved OAuth token is not a valid HTTP header value".into())
         })?;

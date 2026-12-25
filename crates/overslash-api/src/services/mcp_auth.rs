@@ -14,6 +14,7 @@ use overslash_db::scopes::OrgScope;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 
 use crate::AppState;
+use crate::config::PlatformCredential;
 use crate::error::AppError;
 
 /// Translate an `McpAuth` into the HeaderMap to attach to every outbound
@@ -57,7 +58,7 @@ pub async fn resolve_headers(
             })?;
             headers.insert(AUTHORIZATION, header_value);
             if let Some(gw) = gateway
-                && let Some(key) = gateway_value(state, scope, gw, url).await?
+                && let Some((key, platform)) = gateway_value(state, scope, gw, url).await?
             {
                 let name = HeaderName::from_bytes(gw.header.as_bytes()).map_err(|_| {
                     AppError::Internal(format!("invalid MCP gateway header name `{}`", gw.header))
@@ -69,6 +70,22 @@ pub async fn resolve_headers(
                     ))
                 })?;
                 headers.insert(name, value);
+                // The platform's own gateway behind Cloud Run IAM: its ID
+                // token rides next to the key, never anywhere else. Fetch
+                // failure fails the call — sending without it would only get
+                // Google's 403.
+                if let Some(cred) = platform
+                    && let Some(token) =
+                        crate::services::serverless_auth::header_value(&state.config, cred).await?
+                {
+                    let value = HeaderValue::from_str(&token).map_err(|_| {
+                        AppError::Internal("the Cloud Run ID token is not a valid header".into())
+                    })?;
+                    headers.insert(
+                        HeaderName::from_static(crate::services::serverless_auth::HEADER),
+                        value,
+                    );
+                }
             }
         }
     }
@@ -79,13 +96,14 @@ pub async fn resolve_headers(
 /// `mcp_resolve::resolve_mcp_gateway`): the platform credential pinned to
 /// `url`'s host when resolution admitted it (`gw.platform`), else its
 /// qualified path from the vault. `Ok(None)` when an optional key has gone
-/// missing since resolution.
-async fn gateway_value(
-    state: &AppState,
+/// missing since resolution. The platform credential comes back with the
+/// key when it was the one used, for its Cloud Run IAM audience.
+async fn gateway_value<'a>(
+    state: &'a AppState,
     scope: &OrgScope,
     gw: &McpGateway,
     url: &str,
-) -> Result<Option<String>, AppError> {
+) -> Result<Option<(String, Option<&'a PlatformCredential>)>, AppError> {
     let ParsedBinding::Qualified(path) = SecretPath::parse(&gw.default_secret_name) else {
         return Err(AppError::Internal(format!(
             "mcp gateway secret `{}` was not qualified before invocation",
@@ -97,8 +115,8 @@ async fn gateway_value(
     // an approval resolved against the platform gateway and replayed after
     // the instance was repointed cannot carry the key out.
     if gw.platform.is_some() && path.ns == SecretNamespace::Org {
-        if let Some(v) = state.config.platform_credential_for(&path.name, url) {
-            return Ok(Some(v.to_string()));
+        if let Some(c) = state.config.platform_credential_pinned(&path.name, url) {
+            return Ok(Some((c.value.clone(), Some(c))));
         }
     } else if !gw.platform_only
         && let Some(version) = scope.get_current_secret_value(&path).await?
@@ -106,7 +124,7 @@ async fn gateway_value(
         let key = state.config.keyring()?;
         let decrypted = crypto::decrypt(&key, &version.encrypted_value)?;
         return String::from_utf8(decrypted)
-            .map(Some)
+            .map(|v| Some((v, None)))
             .map_err(|_| AppError::Internal("mcp gateway secret is not valid utf-8".into()));
     }
     if gw.optional {

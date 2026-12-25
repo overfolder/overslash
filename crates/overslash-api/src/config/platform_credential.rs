@@ -38,6 +38,13 @@ pub struct PlatformCredential {
     /// The credential itself. Cloud Run surfaces the Secret Manager value as
     /// an env var, same as `stripe_secret_key` and friends.
     pub value: String,
+    /// Set when the gateway sits behind Cloud Run IAM (`require_iam` on its
+    /// `hosted_mcp_gateways` entry): the audience of the Google-signed ID
+    /// token sent alongside the key as `X-Serverless-Authorization`, i.e.
+    /// `https://<host>` (the service's custom audience). `None` everywhere
+    /// else — every self-host, overfwd, and a gateway with IAM off — and then
+    /// no token is fetched or sent. See `services::serverless_auth`.
+    pub iam_audience: Option<String>,
 }
 
 impl Config {
@@ -88,12 +95,14 @@ mod tests {
                 host: "mailbox.overslash.com".into(),
                 value: "platform-key".into(),
                 template: "email".into(),
+                iam_audience: None,
             },
             PlatformCredential {
                 secret_name: "whatsapp_gateway_key".into(),
                 host: "whatsapp-mcp.overslash.com".into(),
                 value: "whatsapp-key".into(),
                 template: "whatsapp".into(),
+                iam_audience: None,
             },
         ];
         cfg
@@ -152,6 +161,10 @@ mod tests {
             ),
             ("OVERSLASH_PLATFORM_GATEWAY_WHATSAPP_KEY", "k1"),
             (
+                "OVERSLASH_PLATFORM_GATEWAY_WHATSAPP_IAM_AUDIENCE",
+                " https://whatsapp-mcp.overslash.com ",
+            ),
+            (
                 "OVERSLASH_PLATFORM_GATEWAY_TELEGRAM_SECRET_NAME",
                 "telegram_gateway_key",
             ),
@@ -201,6 +214,13 @@ mod tests {
                     "whatsapp"
                 ),
             ]
+        );
+        // Only the set that names an audience sends an ID token.
+        let audiences: Vec<Option<&str>> =
+            creds.iter().map(|c| c.iam_audience.as_deref()).collect();
+        assert_eq!(
+            audiences,
+            vec![None, None, Some("https://whatsapp-mcp.overslash.com")]
         );
     }
 
@@ -300,14 +320,16 @@ mod tests {
         );
         // A partial config must not half-activate the rung.
         assert!(
-            parse_platform_credential(Some("overfwd_gateway_key"), Some("h"), None, "email")
+            parse_platform_credential(Some("overfwd_gateway_key"), Some("h"), None, "email", None)
                 .is_none()
         );
         assert!(
-            parse_platform_credential(Some("overfwd_gateway_key"), None, Some("k"), "email")
+            parse_platform_credential(Some("overfwd_gateway_key"), None, Some("k"), "email", None)
                 .is_none()
         );
-        assert!(parse_platform_credential(None, Some("h"), Some("k"), "email").is_none());
-        assert!(parse_platform_credential(Some("n"), Some("  "), Some("k"), "email").is_none());
+        assert!(parse_platform_credential(None, Some("h"), Some("k"), "email", None).is_none());
+        assert!(
+            parse_platform_credential(Some("n"), Some("  "), Some("k"), "email", None).is_none()
+        );
     }
 }

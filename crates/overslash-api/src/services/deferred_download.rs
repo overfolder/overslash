@@ -404,7 +404,7 @@ pub async fn resolve_for_replay(
     request: &ActionRequest,
     requester: Uuid,
 ) -> Result<Resolved, AppError> {
-    let secret_values = crate::services::action_caller::resolve_credential_values(
+    let creds = crate::services::action_caller::resolve_credentials(
         state,
         scope,
         service_key,
@@ -412,8 +412,13 @@ pub async fn resolve_for_replay(
         requester,
     )
     .await?;
-    let (url, headers) =
-        inject_secrets(request, &secret_values).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let (url, mut headers) =
+        inject_secrets(request, &creds.values).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    // A media transfer on a platform gateway behind Cloud Run IAM takes the
+    // gateway's ID token, exactly as the tool call that minted it did.
+    creds
+        .apply_serverless_auth(&state.config, &url, &mut headers)
+        .await?;
     Ok(Resolved {
         url: state.config.apply_base_overrides(&url),
         headers,

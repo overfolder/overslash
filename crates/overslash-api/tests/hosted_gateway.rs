@@ -12,6 +12,9 @@
 //!     own gateway it is always the platform's, and only for an instance of
 //!     the shipped template (or a layer derived from it) that lands on the
 //!     template's own URL (`platform_gate`).
+//!   • `X-Serverless-Authorization: Bearer <ID token>`: the Cloud Run IAM
+//!     layer, sent next to the platform key when the gateway's credential
+//!     names an audience (`serverless_auth`), and nowhere else.
 
 use crate::common;
 
@@ -40,6 +43,7 @@ struct Seen {
     gateway_key: Option<String>,
     /// `params.arguments` of a `tools/call`, as the gateway received them.
     arguments: Option<Value>,
+    iam: Option<String>,
 }
 
 type Sink = Arc<Mutex<Vec<Seen>>>;
@@ -63,6 +67,7 @@ fn record(
         authorization: h("authorization"),
         gateway_key: h("x-gateway-key"),
         arguments: arguments.cloned(),
+        iam: h("x-serverless-authorization"),
     });
 }
 
@@ -149,6 +154,71 @@ struct Api {
 /// Boot the API as a deployment that hosts the WhatsApp gateway at `HOST`,
 /// routed to the stub.
 async fn start_hosting(stub: SocketAddr) -> Api {
+    start_hosting_with(stub, None).await
+}
+
+const AUDIENCE: &str = "https://whatsapp-mcp.hosted.test";
+
+/// A metadata server handing out `id-token-<n>` style JWTs for the requested
+/// audience, valid for an hour. Returns its base URL and the fetch count.
+async fn fake_metadata() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use base64::Engine;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let app = Router::new().route(
+        "/computeMetadata/v1/instance/service-accounts/default/identity",
+        get(
+            move |headers: HeaderMap,
+                  axum::extract::Query(q): axum::extract::Query<
+                std::collections::HashMap<String, String>,
+            >| {
+                let counter = counter.clone();
+                async move {
+                    if headers.get("metadata-flavor").map(|v| v.as_bytes()) != Some(b"Google") {
+                        return Err(axum::http::StatusCode::FORBIDDEN);
+                    }
+                    let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                    let exp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs()
+                        + 3600;
+                    let b = |v: Value| {
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+                    };
+                    Ok(format!(
+                        "{}.{}.sig{n}",
+                        b(json!({ "alg": "RS256" })),
+                        b(json!({ "aud": q.get("audience"), "exp": exp }))
+                    ))
+                }
+            },
+        ),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{addr}"), calls)
+}
+
+/// The audience inside an `X-Serverless-Authorization: Bearer <jwt>` value.
+fn iam_audience_of(header: &str) -> String {
+    use base64::Engine;
+    let jwt = header.strip_prefix("Bearer ").expect("bearer");
+    let payload = jwt.split('.').nth(1).expect("jwt");
+    let claims: Value = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap(),
+    )
+    .unwrap();
+    claims["aud"].as_str().unwrap().to_string()
+}
+
+/// [`start_hosting`], with the gateway behind Cloud Run IAM when
+/// `metadata` (a metadata server's base URL) is given.
+async fn start_hosting_with(stub: SocketAddr, metadata: Option<String>) -> Api {
     let pool = common::test_pool().await;
     let vars = overslash_core::template_vars::Vars::from_pairs([(
         "WHATSAPP_MCP_URL",
@@ -161,7 +231,11 @@ async fn start_hosting(stub: SocketAddr) -> Api {
                 host: HOST.into(),
                 value: PLATFORM_KEY.into(),
                 template: "whatsapp".into(),
+                iam_audience: metadata.as_ref().map(|_| AUDIENCE.to_string()),
             }];
+            if let Some(m) = &metadata {
+                cfg.gcp_metadata_url = m.clone();
+            }
             cfg.service_base_overrides
                 .insert(HOST.into(), format!("http://{stub}"));
         })
@@ -272,6 +346,7 @@ async fn hosted_instance_gets_a_minted_token_and_the_platform_key() {
         Some(PLATFORM_KEY),
         "no org key stored: the platform supplies the gateway key"
     );
+    assert_eq!(last.iam, None, "IAM off: no ID token is sent");
 
     // A second instance is a second tenant: a different token.
     let resp = api
@@ -943,4 +1018,181 @@ async fn the_approval_discloses_the_defaulted_device_name() {
         .find(|f| f["label"] == "Device name")
         .unwrap_or_else(|| panic!("no Device name line: {disclosed:?}"));
     assert_eq!(line["value"], "Overfolder");
+}
+
+// ── Cloud Run IAM (`require_iam`) ────────────────────────────────────
+
+/// With IAM on, every call to the platform gateway carries the ID token for
+/// its audience next to the key, and `Authorization` is still the session
+/// token. One metadata fetch serves every call while the token is fresh.
+#[tokio::test]
+async fn iam_on_sends_the_id_token_next_to_both_keys() {
+    let (stub, sink) = start_stub().await;
+    let (metadata, fetches) = fake_metadata().await;
+    let api = start_hosting_with(stub, Some(metadata)).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+
+    api.call("whatsapp", "list_chats", json!({}), None).await;
+    api.call("whatsapp", "list_chats", json!({}), None).await;
+
+    let seen = sink.lock().unwrap().clone();
+    let calls: Vec<&Seen> = seen
+        .iter()
+        .filter(|s| s.tool.as_deref() == Some("list_chats"))
+        .collect();
+    assert_eq!(calls.len(), 2, "{seen:?}");
+    for c in &calls {
+        let iam = c.iam.as_deref().expect("ID token sent");
+        assert_eq!(iam_audience_of(iam), AUDIENCE);
+        assert_eq!(c.gateway_key.as_deref(), Some(PLATFORM_KEY));
+        let bearer = bearer_of(c);
+        assert!(
+            bearer.len() == 43 && !bearer.contains('.'),
+            "session token unchanged: {bearer}"
+        );
+    }
+    assert_eq!(
+        fetches.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the token is cached"
+    );
+}
+
+/// A media transfer is an HTTP fetch, not an MCP call: it carries the token
+/// too, because it carries the platform key.
+#[tokio::test]
+async fn iam_on_media_fetch_carries_the_id_token() {
+    let (stub, sink) = start_stub().await;
+    let (metadata, _) = fake_metadata().await;
+    let api = start_hosting_with(stub, Some(metadata)).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    let body = api
+        .call(
+            "whatsapp",
+            "download_media",
+            json!({ "chat_jid": "34600@s.whatsapp.net", "message_id": "M1" }),
+            Some("url"),
+        )
+        .await;
+    let result: Value = serde_json::from_str(body["result"]["body"].as_str().unwrap()).unwrap();
+    let url = result["download_url"].as_str().expect("download_url");
+    let file = api.client.get(url).send().await.unwrap();
+    assert_eq!(file.status(), 200);
+
+    let seen = sink.lock().unwrap().clone();
+    let fetch = seen.last().unwrap();
+    assert_eq!(fetch.path, "/media");
+    assert_eq!(fetch.gateway_key.as_deref(), Some(PLATFORM_KEY));
+    assert_eq!(
+        iam_audience_of(fetch.iam.as_deref().expect("token")),
+        AUDIENCE
+    );
+}
+
+/// `auth.release_tool` on instance deletion goes through the same gate.
+#[tokio::test]
+async fn iam_on_session_close_on_delete_carries_the_id_token() {
+    let (stub, sink) = start_stub().await;
+    let (metadata, _) = fake_metadata().await;
+    let api = start_hosting_with(stub, Some(metadata)).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    let inst: Value = resp.json().await.unwrap();
+    api.call("whatsapp", "list_chats", json!({}), None).await;
+
+    let resp = api
+        .client
+        .delete(format!(
+            "{}/v1/services/{}",
+            api.base,
+            inst["id"].as_str().unwrap()
+        ))
+        .header("Authorization", format!("Bearer {}", api.admin_key))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "delete: {:?}", resp.text().await);
+
+    let seen = sink.lock().unwrap().clone();
+    let close = seen
+        .iter()
+        .find(|s| s.tool.as_deref() == Some("session_close"))
+        .unwrap_or_else(|| panic!("session_close was called: {seen:?}"));
+    assert_eq!(
+        iam_audience_of(close.iam.as_deref().expect("token")),
+        AUDIENCE
+    );
+}
+
+/// A tenant-chosen URL never matches the platform pin: no key, no token.
+#[tokio::test]
+async fn iam_on_own_server_never_receives_the_id_token() {
+    let (stub, sink) = start_stub().await;
+    let (metadata, fetches) = fake_metadata().await;
+    let api = start_hosting_with(stub, Some(metadata)).await;
+    let resp = api
+        .client
+        .put(format!("{}/v1/secrets/my_container_token", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .json(&json!({ "value": "container-token" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+    let resp = api
+        .create(json!({
+            "name": "whatsapp",
+            "template_key": "whatsapp",
+            "url": format!("http://{stub}/mcp"),
+            "secret_name": "my_container_token",
+        }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+    api.call("whatsapp", "list_chats", json!({}), None).await;
+
+    let seen = sink.lock().unwrap().clone();
+    let last = seen.last().unwrap();
+    assert_eq!(last.gateway_key, None);
+    assert_eq!(last.iam, None);
+    assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// No token, no request: the call fails with a clear error and the gateway
+/// sees nothing.
+#[tokio::test]
+async fn iam_on_without_a_token_fails_before_sending() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting_with(stub, Some("http://127.0.0.1:9".into())).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+
+    let resp = api
+        .client
+        .post(format!("{}/v1/actions/call", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .json(&json!({ "service": "whatsapp", "action": "list_chats", "params": {} }))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.text().await.unwrap();
+    assert!(!status.is_success(), "{status}: {body}");
+    assert!(body.contains("Google ID token"), "{body}");
+    assert!(
+        sink.lock()
+            .unwrap()
+            .iter()
+            .all(|s| s.tool.as_deref() != Some("list_chats")),
+        "the call never reached the gateway"
+    );
 }

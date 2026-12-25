@@ -1624,6 +1624,7 @@ fn with_platform_gateway(mock_url: &str) -> impl FnOnce(&mut overslash_api::conf
             host: PLATFORM_HOST.into(),
             value: PLATFORM_KEY.into(),
             template: "email".into(),
+            iam_audience: None,
         }];
         cfg.service_base_overrides
             .insert(PLATFORM_HOST.into(), mock_url);
@@ -1728,6 +1729,7 @@ async fn email_template_host_and_platform_key_follow_the_deployment_variable() {
                 host: DEV_HOST.into(),
                 value: PLATFORM_KEY.into(),
                 template: "email".into(),
+                iam_audience: None,
             }];
             cfg.service_base_overrides
                 .insert(DEV_HOST.into(), gateway_url);

@@ -68,6 +68,7 @@ pub mod response_filter;
 pub mod response_size;
 pub mod scope_extract;
 pub mod secret_paths;
+pub mod serverless_auth;
 pub mod service_setup;
 pub mod session;
 pub mod short_url;

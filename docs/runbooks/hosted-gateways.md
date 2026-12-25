@@ -5,10 +5,12 @@ Design: [docs/design/hosted-runtimes.md](../design/hosted-runtimes.md), Phase 0.
 ## What it is
 
 One shared, multi-tenant MCP server per hosted runtime, deployed by Overslash
-on Cloud Run and fronted by the API. Every request carries two keys:
+on Cloud Run and fronted by the API. Every request carries two keys, plus a
+Google ID token while Cloud Run IAM is on (the default):
 
 | Header | Scope | Source |
 |---|---|---|
+| `X-Serverless-Authorization: Bearer` | the API's service account | Google-signed ID token for `https://<domain>` from the metadata server, sent only with the platform key (`services/serverless_auth.rs`). Checked by Cloud Run, never reaches the gateway's own auth |
 | `X-Gateway-Key` | per deployment (one per gateway) | the platform credential, released only for the shipped template (or a layer derived from it) on its own URL (`platform_gate`) |
 | `Authorization: Bearer` | per service instance | minted by Overslash at instance creation (`auth.generate`), kept in the owner's vault |
 
@@ -45,6 +47,8 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
 - `enabled` (default `true`) is the on/off switch: `false` removes the
   service, its identity, its gateway key and the API wiring, but keeps the
   entry and its database.
+- `require_iam` (default `true`) puts Cloud Run IAM in front of the gateway;
+  see [Cloud Run IAM](#cloud-run-iam) for what it sets and the rollout order.
 - `database = true` gives the gateway its own database and user on the shared
   gateway instance (below) and injects the DSN as `database_env`
   (`DATABASE_URL`). No secret to create by hand.
@@ -90,6 +94,69 @@ hosted_mcp_gateways = {
 Hostnames follow one pattern: `<gateway>.mcp.overslash.com` in prod and
 `<gateway>.mcp.dev.overslash.com` in dev (e.g. `whatsapp.mcp.overslash.com`).
 Each needs its own CNAME to `ghs.googlehosted.com`.
+
+## Cloud Run IAM
+
+`require_iam = true` (the default) on an entry:
+
+- sets `invoker_iam_disabled = false` and `custom_audiences =
+  ["https://<domain>"]` on the gateway service;
+- grants `roles/run.invoker` on that one service to the API's service account
+  (`module.iam.cloud_run_sa_email`) and nobody else;
+- sets `OVERSLASH_PLATFORM_GATEWAY_<RUNTIME>_IAM_AUDIENCE = https://<domain>`
+  on the API, from the same entry, so the audience the API asks for is the
+  one Cloud Run accepts.
+
+The API then fetches an ID token for that audience from the metadata server
+(cached until 5 minutes before it expires) and sends it as
+`X-Serverless-Authorization` on every request that carries the platform key:
+tool calls, approval replays, resync, `session_close` on instance deletion,
+and media transfers. If it cannot get a token the call fails with
+`could not get a Google ID token for the platform gateway …` and nothing is
+sent. `X-Gateway-Key` is still checked by the gateway; IAM is a second layer.
+
+`require_iam = false` is the previous behaviour: public ingress, no invoker
+grant, no audience on the API. A deployment outside Google Cloud never sets
+`_IAM_AUDIENCE` and never dials the metadata server.
+
+Cloud Run's startup and liveness probes are internal to Cloud Run and do not
+go through IAM; the gateway still serves `/healthz` to them.
+
+### Rollout order
+
+Turning IAM on before the API sends tokens breaks every gateway call with
+Google's `403`. The API image is not managed by Terraform
+(`ignore_changes` on the image), so:
+
+1. **Deploy the API release that contains this change first** (the one that
+   reads `OVERSLASH_PLATFORM_GATEWAY_<ID>_IAM_AUDIENCE`). Until the env var is
+   set it behaves exactly as before.
+2. **Then `tofu apply`** with `require_iam = true` (the default). Within that
+   apply the gateway module `depends_on` `module.cloud_run`, so the API's new
+   revision (with `_IAM_AUDIENCE`) is serving before the gateway closes.
+3. Verify:
+
+```bash
+URL=https://whatsapp.mcp.dev.overslash.com
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp   # 403: Google, not the gateway's 401
+```
+
+Then call `list_chats` (or `pairing_status`) through Overslash on an existing
+paired instance: it should succeed, and the session should still be paired
+(no new QR). The gateway's logs should show no `401 gateway_key`.
+
+### Rollback
+
+Set `require_iam = false` on the entry and `tofu apply`. In that apply the
+API's revision drops `_IAM_AUDIENCE` first and the gateway reopens right
+after, so there is a short window of `403`s, which is no worse than the
+broken state being rolled back. Paired sessions are unaffected either way:
+they live in the gateway's database, not in the request path.
+
+Operator access with IAM on (`/sessions` with `OPERATOR_KEY`) needs an ID
+token too: grant yourself `roles/run.invoker` on the service temporarily and
+add `-H "X-Serverless-Authorization: Bearer $(gcloud auth print-identity-token)"`
+(a user account; with a service account add `--audiences=$URL`).
 
 ## Shared gateway database
 
@@ -176,7 +243,9 @@ Behaviour this deployment relies on:
 KEY=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-key)
 URL=https://whatsapp.mcp.dev.overslash.com
 OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
-curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp                       # 401: no anonymous access
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp                       # 403 (IAM on) / 401 (IAM off): no anonymous access
+# With IAM on, add to the two calls below (needs roles/run.invoker on the service):
+#   -H "X-Serverless-Authorization: Bearer $(gcloud auth print-identity-token)"
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key
 curl -s -H "Authorization: Bearer $OP" $URL/sessions | jq '.sessions | length'
 ```
