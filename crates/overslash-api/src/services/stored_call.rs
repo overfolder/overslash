@@ -139,6 +139,15 @@ async fn run_http(ctx: StoredCallCtx<'_>, stored: StoredCallRequest) -> StoredOu
         };
     };
 
+    // `deliver: "url"` kept with the call: mint the capability URL now, as the
+    // inline call would have, instead of dialling. Nothing upstream is called —
+    // an HTTP action *is* its own download, and the fetch re-resolves the
+    // credentials when the URL is redeemed. Minted here rather than when the
+    // call was stored, so the URL's lifetime starts once it has been approved.
+    if let Some(delivery) = stored.deliver.as_ref() {
+        return mint_http_delivery(&ctx, &stored, delivery).await;
+    }
+
     // Stored payloads are credential-free: when the original call carried an
     // OAuth header, only the service/instance it resolved from was stored.
     // Re-resolve a fresh token now — the original could have expired while the
@@ -440,6 +449,47 @@ async fn run_mcp(ctx: StoredCallCtx<'_>, call: StoredMcpCall) -> StoredOutcome {
                     &ctx.outcome_tags(is_error),
                 )
                 .await;
+            // `deliver: "url"` kept with the call: swap the tool's descriptor
+            // for a capability URL, as the inline call does. After the audit
+            // row, so its captured response is what the tool returned and not
+            // the URL; and never from a failed result, which has no object to
+            // point at.
+            let mut result = result;
+            if let Some(spec) = call.deliver.as_deref()
+                && !is_error
+            {
+                match crate::routes::actions::mint_mcp_download(
+                    ctx.state,
+                    ctx.ext,
+                    crate::routes::actions::McpMint {
+                        org_id: ctx.org_id,
+                        identity_id: ctx.identity_id,
+                        mcp_url: &call.url,
+                        mcp_auth: &call.auth,
+                        tool: &call.tool,
+                        service_key: call.service_key.as_deref(),
+                        action_key: call.action_key.as_deref(),
+                    },
+                    Some(spec),
+                    &result,
+                )
+                .await
+                {
+                    Ok(descriptor) => {
+                        result.body = serde_json::to_string(&descriptor).unwrap_or_default();
+                        result.filtered_body = None;
+                        result_json = serde_json::to_value(&result).unwrap_or_else(
+                            |_| serde_json::json!({"note": "result not serializable"}),
+                        );
+                    }
+                    Err(e) => {
+                        return StoredOutcome::Failed {
+                            message: format!("download mint failed: {e}"),
+                            error: Some(Box::new(e)),
+                        };
+                    }
+                }
+            }
             StoredOutcome::Executed {
                 summary: serde_json::json!({
                     "runtime": "mcp",
@@ -499,6 +549,90 @@ async fn run_mcp(ctx: StoredCallCtx<'_>, call: StoredMcpCall) -> StoredOutcome {
             message: "replay_timeout".into(),
             error: None,
         },
+    }
+}
+
+/// The `deliver: "url"` arm of [`run_http`]: mint, audit, and hand back the
+/// descriptor as the call's result.
+///
+/// The result — and so the execution row — carries the URL, because the row
+/// is how a replay's result reaches the agent (`/call`, the execution poll,
+/// the auto-call webhook). That is the same audience the buffered body would
+/// have reached, and a strictly smaller payload than the bytes themselves.
+/// The audit row and the summary never carry it: they record `expires_at`,
+/// as the inline mint does.
+async fn mint_http_delivery(
+    ctx: &StoredCallCtx<'_>,
+    stored: &StoredCallRequest,
+    delivery: &action_caller::StoredHttpDelivery,
+) -> StoredOutcome {
+    let descriptor = match crate::routes::actions::mint_stored_http(
+        ctx.state,
+        ctx.ext,
+        ctx.org_id,
+        ctx.identity_id,
+        stored,
+        delivery,
+    )
+    .await
+    {
+        Ok(d) => d,
+        Err(e) => {
+            return StoredOutcome::Failed {
+                message: format!("download mint failed: {e}"),
+                error: Some(Box::new(e)),
+            };
+        }
+    };
+
+    // Same shape as the inline `action.deferred` row, plus the replay refs.
+    let mut detail = serde_json::json!({
+        "runtime": "http",
+        "method": stored.action.method,
+        "url": stored.action.url,
+        "service": delivery.service_key,
+        "action": delivery.action_key,
+        "expires_at": descriptor.expires_at,
+        "cause": "requested",
+    });
+    ctx.audit_source.stamp_refs(&mut detail);
+    let _ = ctx
+        .scope
+        .log_audit_tagged(
+            AuditEntry {
+                org_id: ctx.org_id,
+                identity_id: Some(ctx.identity_id),
+                action: "action.deferred",
+                resource_type: delivery.service_key.as_deref(),
+                resource_id: None,
+                detail,
+                description: ctx.description,
+                ip_address: ctx.ip,
+            },
+            &ctx.outcome_tags(false),
+        )
+        .await;
+
+    let result = overslash_core::types::ActionResult {
+        status_code: 200,
+        headers: std::collections::HashMap::new(),
+        body: serde_json::to_string(&descriptor).unwrap_or_default(),
+        duration_ms: 0,
+        filtered_body: None,
+        wire_bytes: None,
+        body_failed: false,
+    };
+    StoredOutcome::Executed {
+        result: serde_json::to_value(&result)
+            .unwrap_or_else(|_| serde_json::json!({"note": "result not serializable"})),
+        typed: result,
+        upstream_errored: false,
+        is_error: false,
+        summary: serde_json::json!({
+            "status_code": 200,
+            "duration_ms": 0,
+            "cause": "download_requested",
+        }),
     }
 }
 

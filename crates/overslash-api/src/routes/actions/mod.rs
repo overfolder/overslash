@@ -59,6 +59,7 @@ mod call;
 mod call_mcp;
 mod call_stream;
 mod deferred;
+pub(crate) use deferred::{McpMint, mint_mcp_download, mint_stored_http};
 mod dto;
 mod errors;
 mod filter_apply;
