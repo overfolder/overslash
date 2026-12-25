@@ -18,10 +18,8 @@ resource "google_project_service" "apis" {
       # this list can't be read without it.
       "cloudresourcemanager.googleapis.com",
     ],
-    var.use_private_vpc ? [
-      "servicenetworking.googleapis.com",
-      "vpcaccess.googleapis.com",
-    ] : [],
+    local.vpc_enabled ? ["servicenetworking.googleapis.com"] : [],
+    var.use_private_vpc ? ["vpcaccess.googleapis.com"] : [],
     var.enable_dns ? ["dns.googleapis.com"] : [],
     var.enable_api_lb ? ["certificatemanager.googleapis.com"] : [],
     var.enable_valkey ? ["memorystore.googleapis.com", "networkconnectivity.googleapis.com"] : [],
@@ -63,14 +61,20 @@ resource "google_project_service" "pubsub" {
   disable_on_destroy = false
 }
 
-# --- Networking (only when using private VPC) ---
+# --- Networking (private VPC, or the gateway database's private IP) ---
+#
+# Without use_private_vpc the VPC exists only for the gateway database: no
+# connector (the gateways use Direct VPC egress), and the API's instance keeps
+# its public IP.
 module "networking" {
-  count = var.use_private_vpc ? 1 : 0
+  count = local.vpc_enabled ? 1 : 0
 
   source      = "./modules/networking"
   project_id  = var.project_id
   region      = var.region
   base_prefix = local.base_prefix
+
+  enable_connector = var.use_private_vpc
 
   depends_on = [google_project_service.apis]
 }
@@ -702,9 +706,9 @@ module "cloud_run_overfwd" {
 #
 # One Cloud SQL instance for every hosted gateway that sets `database = true`,
 # with a database, user and DSN secret per gateway. Separate from the API's
-# instance; see the module header for why.
+# instance, private IP only, TLS required; see the module header for why.
 module "gateway_db" {
-  count = length(local.gateway_db_keys) > 0 ? 1 : 0
+  count = local.gateway_db_enabled ? 1 : 0
 
   source      = "./modules/cloud-sql-gateways"
   project_id  = var.project_id
@@ -716,11 +720,17 @@ module "gateway_db" {
   disk_size_gb = var.gateway_db.disk_size_gb
   zone         = var.gateway_db.zone
 
-  public_ip_allowed = !var.use_private_vpc
+  network_id   = module.networking[0].vpc_id
+  network_name = module.networking[0].vpc_name
 
   rotation = module.secret_manager.rotation["database"]
 
-  depends_on = [google_project_service.apis]
+  # Private IP needs the service-networking peering applied, not just the VPC
+  # (same NETWORK_NOT_PEERED trap as module.cloud_sql).
+  depends_on = [
+    google_project_service.apis,
+    module.networking,
+  ]
 }
 
 # --- Platform-hosted MCP gateways (optional) ---
@@ -750,9 +760,13 @@ module "cloud_run_mcp_gateway" {
     each.value.env_secrets,
     each.value.database ? { (each.value.database_env) = module.gateway_db[0].dsn_secret_ids[each.key] } : {},
   )
-  cloud_sql_instance = each.value.database ? {
-    name            = module.gateway_db[0].instance_name
-    connection_name = module.gateway_db[0].connection_name
+  # Direct VPC egress (private ranges only) to reach the database's private
+  # IP; the firewall in modules/cloud-sql-gateways lets the tag reach that one
+  # address and nothing else private.
+  vpc_egress = each.value.database ? {
+    network    = module.networking[0].vpc_id
+    subnetwork = module.networking[0].subnet_id
+    tags       = [module.gateway_db[0].network_tag]
   } : null
   cpu           = each.value.cpu
   memory        = each.value.memory

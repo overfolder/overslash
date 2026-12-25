@@ -157,7 +157,7 @@ the GitHub button on `/auth/providers` only once both are populated.
 | `cloud-run-shortener` | (Optional) oversla.sh URL shortener |
 | `cloud-run-overfwd` | (Optional) Shared overfwd Mailbox Gateway behind `services/email.yaml` — see [docs/runbooks/mailbox-gateway.md](../docs/runbooks/mailbox-gateway.md) |
 | `cloud-run-mcp-gateway` | (Optional, `hosted_mcp_gateways`, per-entry `enabled`) Shared WhatsApp / Telegram MCP gateway — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md) |
-| `cloud-sql-gateways` | (Optional, any gateway with `database = true`) Separate Cloud SQL instance for gateway state, one database + user + DSN secret per gateway — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md#shared-gateway-database) |
+| `cloud-sql-gateways` | (Optional, any gateway with `database = true`) Separate private-IP Cloud SQL instance (TLS required) for gateway state, one database + user + DSN secret per gateway; the gateway reaches it over firewalled Direct VPC egress — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md#shared-gateway-database) |
 | `audit-logging` | Data Access audit logs, a retained (and in prod **locked**) audit log bucket + sink, and an alert on unexpected secret reads — see [Audit logging](#audit-logging-casa-671) |
 
 ### Mailbox Gateway (overfwd)

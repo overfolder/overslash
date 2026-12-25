@@ -10,6 +10,12 @@ variable "base_prefix" {
   type = string
 }
 
+variable "enable_connector" {
+  type        = bool
+  default     = true
+  description = "Serverless VPC Access connector for the API and the jobs (use_private_vpc). False when the VPC exists only for the gateway database, whose gateways use Direct VPC egress instead."
+}
+
 resource "google_compute_network" "vpc" {
   name                    = "${var.base_prefix}-vpc"
   project                 = var.project_id
@@ -40,6 +46,8 @@ resource "google_service_networking_connection" "private_vpc" {
 }
 
 resource "google_vpc_access_connector" "connector" {
+  count = var.enable_connector ? 1 : 0
+
   name          = "${var.base_prefix}-vpc-conn"
   project       = var.project_id
   region        = var.region
@@ -62,6 +70,11 @@ output "subnet_id" {
   value = google_compute_subnetwork.subnet.id
 }
 
+moved {
+  from = google_vpc_access_connector.connector
+  to   = google_vpc_access_connector.connector[0]
+}
+
 output "vpc_connector_id" {
-  value = google_vpc_access_connector.connector.id
+  value = try(google_vpc_access_connector.connector[0].id, "")
 }

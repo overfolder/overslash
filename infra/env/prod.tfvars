@@ -92,10 +92,10 @@ bi_publish_views = false
 enable_overfwd = true
 overfwd_domain = "mailbox.overslash.com"
 
-# No hosted WhatsApp gateway in prod yet. `use_private_vpc` enforces
-# sql.managed.restrictPublicIp, so `database = true` (shared gateway
-# instance over a public IP, the gateway has no VPC) is refused here; a prod
-# entry needs its own DSN in env_secrets.DATABASE_URL until that is solved.
+# No hosted WhatsApp gateway in prod yet. To add one, copy dev's
+# `hosted_mcp_gateways.whatsapp` entry with the prod domain
+# (whatsapp-mcp.overslash.com): `database = true` puts its store on the
+# private-IP gateway instance in this VPC.
 
 # oversla.sh shortener config
 shortener_base_url          = "https://oversla.sh"

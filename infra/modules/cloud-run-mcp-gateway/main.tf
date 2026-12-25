@@ -41,7 +41,7 @@ variable "name" {
 
 variable "service_account_email" {
   type        = string
-  description = "The gateway's own identity. Its only project role is `cloudsql.client` conditioned on `cloud_sql_instance`, when set; it reads only the secrets in `key_secret_id` and `env_secrets`."
+  description = "The gateway's own identity. It has no project roles, and reads only the secrets in `key_secret_id` and `env_secrets`."
 }
 
 variable "image" {
@@ -131,32 +131,18 @@ variable "domain" {
   }
 }
 
-variable "cloud_sql_instance" {
+variable "vpc_egress" {
   type = object({
-    name            = string
-    connection_name = string
+    network    = string
+    subnetwork = string
+    tags       = list(string)
   })
   default     = null
-  description = "Shared gateway database instance (modules/cloud-sql-gateways), mounted at /cloudsql. Null = no Cloud SQL volume and no `cloudsql.client` grant."
+  description = "Direct VPC egress (private ranges only) to the shared gateway database's private IP. The tags carry the firewall that limits it to that address. Null = no VPC at all."
 }
 
 locals {
   env_secrets = merge({ (var.key_env) = var.key_secret_id }, var.env_secrets)
-}
-
-# `cloudsql.client` conditioned on the gateway instance alone, so this identity
-# cannot open the API's instance through the Auth Proxy.
-resource "google_project_iam_member" "sql_client" {
-  count = var.cloud_sql_instance == null ? 0 : 1
-
-  project = var.project_id
-  role    = "roles/cloudsql.client"
-  member  = "serviceAccount:${var.service_account_email}"
-
-  condition {
-    title      = "${var.cloud_sql_instance.name} only"
-    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${var.project_id}/instances/${var.cloud_sql_instance.name}\""
-  }
 }
 
 # One grant per secret (CASA 6.7.1, docs/compliance/casa/secrets-access-policy.md).
@@ -186,34 +172,27 @@ resource "google_cloud_run_v2_service" "gateway" {
 
     max_instance_request_concurrency = var.concurrency
 
-    # Deliberately NO vpc_access block, for the same reason as overfwd (D39):
-    # the runtime needs plain internet egress to WhatsApp/Telegram, and with no
-    # connector attached a compromised runtime reaches nothing of ours. A
-    # session store it needs (Cloud SQL, GCS) is reached over its public,
-    # IAM- or password-authenticated endpoint, never through our VPC.
-
-    # Cloud SQL Auth Proxy socket for the shared gateway database. Reaches the
-    # instance over its public IP, so it needs no VPC connector.
-    dynamic "volumes" {
-      for_each = var.cloud_sql_instance == null ? [] : [1]
+    # No VPC unless the gateway has a database, for the same reason as
+    # overfwd (D39): the runtime needs plain internet egress to
+    # WhatsApp/Telegram, and a compromised runtime should reach nothing of
+    # ours. With a database it gets Direct VPC egress for private ranges only
+    # (internet traffic still leaves directly), under a network tag whose
+    # firewall allows the gateway database's private IP on 5432 and denies
+    # every other private address: the API's database, Valkey, the rest.
+    dynamic "vpc_access" {
+      for_each = var.vpc_egress == null ? [] : [var.vpc_egress]
       content {
-        name = "cloudsql"
-        cloud_sql_instance {
-          instances = [var.cloud_sql_instance.connection_name]
+        egress = "PRIVATE_RANGES_ONLY"
+        network_interfaces {
+          network    = vpc_access.value.network
+          subnetwork = vpc_access.value.subnetwork
+          tags       = vpc_access.value.tags
         }
       }
     }
 
     containers {
       image = var.image
-
-      dynamic "volume_mounts" {
-        for_each = var.cloud_sql_instance == null ? [] : [1]
-        content {
-          name       = "cloudsql"
-          mount_path = "/cloudsql"
-        }
-      }
 
       ports {
         container_port = var.port
@@ -277,10 +256,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     percent = 100
   }
 
-  depends_on = [
-    google_secret_manager_secret_iam_member.env_secrets,
-    google_project_iam_member.sql_client,
-  ]
+  depends_on = [google_secret_manager_secret_iam_member.env_secrets]
 }
 
 resource "google_cloud_run_domain_mapping" "domain" {

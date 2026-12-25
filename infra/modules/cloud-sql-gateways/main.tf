@@ -3,17 +3,21 @@
 # whatsmeow store: each paired session's linked-device keys and its message
 # cache.
 #
-# A separate instance from the API's, never a database on it:
+# A separate instance from the API's, never a database on it: every Cloud SQL
+# built-in user is a member of `cloudsqlsuperuser`, which reaches every
+# database on its instance. A gateway user on the API's instance could read
+# the vault. Here it reaches gateway data only.
 #
-# - Every Cloud SQL built-in user is a member of `cloudsqlsuperuser`, which
-#   reaches every database on its instance. A gateway user on the API's
-#   instance could read the vault. Here it reaches gateway data only.
-# - The gateways run without a VPC connector (D39). They reach this instance
-#   through Cloud Run's Cloud SQL volume over its public IP, with no
-#   authorized networks: IAM (`cloudsql.client`, conditioned on this
-#   instance) plus a per-gateway password.
-# - It is never stopped at night: a paired session stays connected, so its
-#   store must stay up. The API's dev instance is.
+# Private IP only, on the deployment's VPC (modules/networking), in dev and
+# prod alike. TLS is required from the first connection: the instance refuses
+# plaintext (`ENCRYPTED_ONLY`) and the DSN asks for it (`sslmode=require`).
+# A gateway with a database reaches it through Direct VPC egress for private
+# ranges only, under `network_tag`; the firewall below lets that tag reach
+# this instance's address on 5432 and nothing else private. Its internet
+# traffic (WhatsApp, Telegram) still leaves directly.
+#
+# It is never stopped at night: a paired session stays connected, so its
+# store must stay up. The API's dev instance is.
 #
 # One logical database and one built-in user per gateway, both named after
 # the runtime key, created through the Cloud SQL Admin API (no `postgresql`
@@ -57,9 +61,14 @@ variable "zone" {
   default = "europe-west1-b"
 }
 
-variable "public_ip_allowed" {
-  type        = bool
-  description = "False when the project enforces sql.managed.restrictPublicIp (use_private_vpc). The gateways have no VPC, so this instance needs a public IP."
+variable "network_id" {
+  type        = string
+  description = "VPC the instance gets its private IP on (service-networking peering applied)."
+}
+
+variable "network_name" {
+  type        = string
+  description = "Same VPC, by name, for the gateway egress firewall."
 }
 
 variable "rotation" {
@@ -96,11 +105,13 @@ resource "google_sql_database_instance" "gateways" {
     }
 
     ip_configuration {
-      # Public IP with no authorized networks: only the Auth Proxy (Cloud
-      # Run's Cloud SQL volume, `bin/db-shell.sh`-style `cloud-sql-proxy`)
-      # gets in, and it is always TLS.
-      ipv4_enabled = true
-      ssl_mode     = "ENCRYPTED_ONLY"
+      # Private IP only. No public address, so no Auth Proxy path from the
+      # internet either; operators reach it from inside the VPC.
+      ipv4_enabled    = false
+      private_network = var.network_id
+      # Refuse plaintext from day one: every client, the gateway included,
+      # must negotiate TLS (the gateway's DSN carries sslmode=require).
+      ssl_mode = "ENCRYPTED_ONLY"
     }
 
     backup_configuration {
@@ -128,13 +139,6 @@ resource "google_sql_database_instance" "gateways" {
       day          = 7 # Sunday
       hour         = 4
       update_track = "stable"
-    }
-  }
-
-  lifecycle {
-    precondition {
-      condition     = var.public_ip_allowed
-      error_message = "The gateway database needs a public IP (the gateways have no VPC), and use_private_vpc enforces sql.managed.restrictPublicIp. Point the gateway at your own DSN through env_secrets instead of `database = true`."
     }
   }
 }
@@ -189,10 +193,10 @@ resource "google_secret_manager_secret_version" "dsn" {
   for_each = var.gateways
 
   secret = google_secret_manager_secret.dsn[each.key].id
-  # Unix socket of Cloud Run's Cloud SQL volume. The socket is plaintext to
-  # the local proxy, which carries TLS to the instance, so sslmode=disable.
+  # Straight to the private IP over TLS. `require` encrypts without pinning
+  # the server CA; `verify-ca` would need the instance CA mounted as a file.
   # The password has no special characters, so it needs no URL escaping.
-  secret_data = "postgres://${google_sql_user.gateway[each.key].name}:${random_password.gateway[each.key].result}@/${google_sql_database.gateway[each.key].name}?host=/cloudsql/${google_sql_database_instance.gateways.connection_name}&sslmode=disable"
+  secret_data = "postgres://${google_sql_user.gateway[each.key].name}:${random_password.gateway[each.key].result}@${google_sql_database_instance.gateways.private_ip_address}:5432/${google_sql_database.gateway[each.key].name}?sslmode=require"
 
   # Rotated with `tofu apply -replace='module.gateway_db[0].random_password.gateway["<key>"]'`:
   # the user's password and a new DSN version change in one apply, then the
@@ -200,12 +204,59 @@ resource "google_secret_manager_secret_version" "dsn" {
   deletion_policy = "DISABLE"
 }
 
+# --- Gateway egress firewall ---
+#
+# Direct VPC egress puts the gateway on the VPC with `network_tag`. Allow it
+# this instance on 5432; deny it every other private address (the API's
+# database, Valkey, anything peered later). Public egress never enters the
+# VPC (PRIVATE_RANGES_ONLY), so these rules don't touch WhatsApp/Telegram.
+
+locals {
+  network_tag = "${var.base_prefix}-gateway"
+}
+
+resource "google_compute_firewall" "gateway_db_allow" {
+  name      = "${var.base_prefix}-gateway-db-allow"
+  project   = var.project_id
+  network   = var.network_name
+  direction = "EGRESS"
+  priority  = 900
+
+  target_tags        = [local.network_tag]
+  destination_ranges = ["${google_sql_database_instance.gateways.private_ip_address}/32"]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["5432"]
+  }
+}
+
+resource "google_compute_firewall" "gateway_private_deny" {
+  name      = "${var.base_prefix}-gateway-private-deny"
+  project   = var.project_id
+  network   = var.network_name
+  direction = "EGRESS"
+  priority  = 1000
+
+  target_tags        = [local.network_tag]
+  destination_ranges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+
+  deny {
+    protocol = "all"
+  }
+}
+
 output "instance_name" {
   value = google_sql_database_instance.gateways.name
 }
 
-output "connection_name" {
-  value = google_sql_database_instance.gateways.connection_name
+output "private_ip" {
+  value = google_sql_database_instance.gateways.private_ip_address
+}
+
+output "network_tag" {
+  description = "Network tag a gateway's Direct VPC egress must carry to reach this instance."
+  value       = local.network_tag
 }
 
 output "dsn_secret_ids" {

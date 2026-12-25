@@ -65,7 +65,7 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
 hosted_mcp_gateways = {
   whatsapp = {
     enabled  = true
-    database = true # shared gateway instance; mounts /cloudsql, sets DATABASE_URL
+    database = true # shared gateway instance (private IP, TLS); sets DATABASE_URL
     domain   = "whatsapp-mcp.dev.overslash.com"
     image    = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
     env = {
@@ -89,19 +89,29 @@ hosted_mcp_gateways = {
 
 `infra/modules/cloud-sql-gateways/`, created when any entry sets
 `database = true` (on or off). Sized by `var.gateway_db`
-(`db-f1-micro`, 10 GB by default).
+(`db-f1-micro`, 10 GB by default). Decision: D-NEXT in `DECISIONS.md`
+(gateway state on its own private-IP instance).
 
 - Instance `overslash-{env}-gateway-db`, Postgres 16, **separate from the
   API's**: every Cloud SQL built-in user is in `cloudsqlsuperuser` and
   reaches every database on its instance, so a gateway user on the API's
   instance could read the vault.
-- Public IP, no authorized networks, `ENCRYPTED_ONLY`: only the Auth Proxy
-  gets in. The gateway mounts it as Cloud Run's `/cloudsql` volume, so it
-  still has no VPC connector. Its SA gets `roles/cloudsql.client`
-  conditioned on this instance alone.
+- **Private IP only**, on the deployment VPC, in dev and prod alike. In dev
+  (no `use_private_vpc`) this brings up the VPC, subnet and
+  service-networking peering, but no VPC connector; the API's dev database
+  keeps its public IP.
+- **TLS from day one:** the instance is `ENCRYPTED_ONLY`, and the DSN is
+  `postgres://<key>:…@<private-ip>:5432/<key>?sslmode=require`. `require`
+  encrypts but does not pin the CA; `verify-ca` would need the instance CA
+  mounted into the gateway.
+- **Reaching it:** the gateway gets Direct VPC egress (`PRIVATE_RANGES_ONLY`)
+  with the tag `overslash-{env}-gateway`. Two egress firewall rules on that
+  tag allow the instance's `/32` on 5432 (priority 900) and deny every other
+  RFC1918/CGNAT address (priority 1000): the API's database, Valkey and
+  anything peered later. WhatsApp traffic leaves directly, outside the VPC.
+  A gateway without `database` stays off the VPC (D39).
 - Per gateway: database `<key>`, built-in user `<key>` with a generated
-  password, and GSM secret `overslash-{env}-<key>-gateway-db-url` holding
-  `postgres://<key>:…@/<key>?host=/cloudsql/<conn>&sslmode=disable`, read only
+  password, and GSM secret `overslash-{env}-<key>-gateway-db-url`, read only
   by that gateway's SA. Created through the Cloud SQL Admin API (`google`
   provider), so no second root with a `postgresql` provider.
 - Backups + PITR (7 days), deletion protection on both Terraform and the API.
@@ -113,9 +123,9 @@ hosted_mcp_gateways = {
   `cloudsqlsuperuser`). Fine with whatsapp alone; a second database-backed
   gateway should get its own instance, or a `postgresql`-provider root that
   revokes `CONNECT` from `PUBLIC` per database.
-- **Not available with `use_private_vpc`** (prod): the project enforces
-  `sql.managed.restrictPublicIp`, and a precondition refuses the instance.
-  There, point `env_secrets.DATABASE_URL` at your own DSN.
+- Operator access: no public IP, so `psql` runs from inside the VPC (for
+  example a temporary VM on the subnet running
+  `cloud-sql-proxy --private-ip`).
 - Password rotation:
   `tofu apply -replace='module.gateway_db[0].random_password.gateway["whatsapp"]'`,
   then roll a gateway revision so it reads the new `latest`.
