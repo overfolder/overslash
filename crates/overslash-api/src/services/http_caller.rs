@@ -240,6 +240,8 @@ fn is_credential_header(name: &str, injected: &[&str]) -> bool {
         || name.eq_ignore_ascii_case("cookie")
         || name.eq_ignore_ascii_case("proxy-authorization")
         || name.eq_ignore_ascii_case("www-authenticate")
+        // A platform gateway's Cloud Run IAM token (`serverless_auth`).
+        || name.eq_ignore_ascii_case(crate::services::serverless_auth::HEADER)
 }
 
 /// The headers a request carries a credential in beyond the standard ones:

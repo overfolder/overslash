@@ -328,6 +328,12 @@ pub struct Config {
     ///
     /// See [`PlatformCredential`] for what keeps each one contained.
     pub platform_credentials: Vec<PlatformCredential>,
+    /// Base URL of the GCE metadata server, where the ID tokens for gateways
+    /// behind Cloud Run IAM come from ([`PlatformCredential::iam_audience`]).
+    /// `http://metadata.google.internal`, or `http://$GCE_METADATA_HOST` —
+    /// the override Google's own client libraries honour. Only dialed when a
+    /// platform credential names an audience.
+    pub gcp_metadata_url: String,
     /// Base URL for the `oversla.sh` short-link service, e.g.
     /// `https://oversla.sh`. When set together with `oversla_sh_api_key`,
     /// the nested-OAuth `initiate` handler creates a short URL alongside
@@ -811,6 +817,7 @@ pub(crate) mod tests {
             session_cookie_domain: None,
             service_base_overrides: HashMap::new(),
             platform_credentials: Vec::new(),
+            gcp_metadata_url: "http://metadata.google.internal".into(),
             oversla_sh_base_url: None,
             oversla_sh_api_key: None,
             email_provider: None,

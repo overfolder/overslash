@@ -332,8 +332,49 @@ pub async fn resolve_credential_values(
     action_req: &ActionRequest,
     requester: Uuid,
 ) -> Result<HashMap<String, String>, AppError> {
+    resolve_credentials(state, scope, service_key, action_req, requester)
+        .await
+        .map(|r| r.values)
+}
+
+/// What [`resolve_credentials`] built: the finished values, and which
+/// platform credentials (D39) filled a slot — the request is on that
+/// platform gateway, with its key, so it also takes the gateway's Cloud Run
+/// IAM token when it has one (`serverless_auth`).
+pub struct ResolvedCredentials<'a> {
+    pub values: HashMap<String, String>,
+    pub platform: Vec<&'a crate::config::PlatformCredential>,
+}
+
+impl ResolvedCredentials<'_> {
+    /// On a platform gateway's host, strip any caller- or template-set
+    /// `X-Serverless-Authorization` from `headers`, then add the IAM token of
+    /// each platform gateway this request carries the key of. Every HTTP send
+    /// site calls this after injecting secrets and merging the OAuth header,
+    /// with the injected URL *before* any test-only base override — the one
+    /// the platform credential was pinned against.
+    pub async fn apply_serverless_auth(
+        &self,
+        config: &crate::config::Config,
+        url: &str,
+        headers: &mut HashMap<String, String>,
+    ) -> Result<(), AppError> {
+        crate::services::serverless_auth::apply(config, &self.platform, url, headers).await
+    }
+}
+
+/// [`resolve_credential_values`], also reporting the platform credentials
+/// used. The send paths need both; display-only callers need the values.
+pub async fn resolve_credentials<'a>(
+    state: &'a AppState,
+    scope: &OrgScope,
+    service_key: Option<&str>,
+    action_req: &ActionRequest,
+    requester: Uuid,
+) -> Result<ResolvedCredentials<'a>, AppError> {
     let enc_key = state.config.keyring()?;
     let mut out = HashMap::new();
+    let mut platform_used: Vec<&crate::config::PlatformCredential> = Vec::new();
     // Resolved on first bare name only — the common path never needs it.
     let mut requester_ns: Option<SecretNamespace> = None;
 
@@ -417,9 +458,15 @@ pub async fn resolve_credential_values(
                 && secret_ref.platform.is_some()
                 && let Some(platform) = state
                     .config
-                    .platform_credential_for(secret_name, &action_req.url)
+                    .platform_credential_pinned(secret_name, &action_req.url)
             {
-                slot_values.insert(slot.to_string(), platform.to_string());
+                slot_values.insert(slot.to_string(), platform.value.clone());
+                if !platform_used
+                    .iter()
+                    .any(|c| c.secret_name == platform.secret_name)
+                {
+                    platform_used.push(platform);
+                }
                 continue;
             }
             let mut found = None;
@@ -468,7 +515,10 @@ pub async fn resolve_credential_values(
         out.insert(secret_ref.name.clone(), value);
     }
 
-    Ok(out)
+    Ok(ResolvedCredentials {
+        values: out,
+        platform: platform_used,
+    })
 }
 
 /// Execute a resolved, credential-free `ActionRequest`. The live OAuth
@@ -482,7 +532,7 @@ pub async fn call_action_request(
     auth_header: Option<&AuthHeader>,
 ) -> Result<CallOutcome, AppError> {
     // ── Resolve secrets ──────────────────────────────────────────────
-    let secret_values = resolve_credential_values(
+    let creds = resolve_credentials(
         ctx.state,
         ctx.scope,
         ctx.service_key,
@@ -491,13 +541,16 @@ pub async fn call_action_request(
     )
     .await?;
 
-    let (resolved_url, mut resolved_headers) = inject_secrets(action_req, &secret_values)
+    let (resolved_url, mut resolved_headers) = inject_secrets(action_req, &creds.values)
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     // Send-time merge of the live OAuth credential — the only point where
     // the token and the outgoing request meet.
     if let Some(ah) = auth_header {
         resolved_headers.insert(ah.name.clone(), ah.value.clone());
     }
+    creds
+        .apply_serverless_auth(&ctx.state.config, &resolved_url, &mut resolved_headers)
+        .await?;
     let resolved_url = ctx.state.config.apply_base_overrides(&resolved_url);
     // Staged uploads meet the body at send time, as the credential does above:
     // the stored request names them, and only this line holds their bytes.
@@ -581,9 +634,7 @@ pub async fn call_action_request(
     {
         // An upstream that echoes the credential must not hand it to the
         // caller or the audit capture below — see `credential_scrub`.
-        Ok(result) => {
-            CredentialScrubber::injected(&secret_values, auth_header).scrub_result(result)
-        }
+        Ok(result) => CredentialScrubber::injected(&creds.values, auth_header).scrub_result(result),
         Err(e) => {
             // Transport failures / oversized bodies used to bail with no
             // audit trail at all. Record the attempt with a secret-safe

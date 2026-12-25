@@ -192,6 +192,10 @@ impl Config {
             platform_credentials: parse_platform_credentials(env::prefixed(
                 PLATFORM_GATEWAY_PREFIX,
             )),
+            gcp_metadata_url: format!(
+                "http://{}",
+                env::or_default("GCE_METADATA_HOST", "metadata.google.internal")
+            ),
             oversla_sh_base_url: env::optional("OVERSLA_SH_BASE_URL"),
             oversla_sh_api_key: env::optional("OVERSLA_SH_API_KEY"),
             email_provider: env::optional("EMAIL_PROVIDER"),

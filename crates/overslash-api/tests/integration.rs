@@ -23,6 +23,7 @@ async fn start_api(pool: PgPool) -> (SocketAddr, Client) {
 
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),
@@ -1783,6 +1784,7 @@ async fn test_service_registry_api() {
     // Start API with real service registry loaded
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),
@@ -2832,6 +2834,7 @@ async fn start_api_with_registry(
 
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),

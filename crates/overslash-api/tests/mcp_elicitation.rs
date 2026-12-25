@@ -2009,6 +2009,7 @@ fn build_config_shape() -> overslash_api::config::Config {
         stripe_api_base: "https://api.stripe.com/v1".into(),
         service_base_overrides: std::collections::HashMap::new(),
         platform_credentials: Vec::new(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         oversla_sh_base_url: None,
         oversla_sh_api_key: None,
         email_provider: None,

@@ -190,10 +190,12 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
     })
 }
 
-/// Headers a gateway key may not ride in: the bearer's own, and the ones the
+/// Headers a gateway key may not ride in: the bearer's own, the platform
+/// gateway's Cloud Run IAM token (set only by Overslash), and the ones the
 /// transport owns. Compared lowercased.
 const RESERVED_GATEWAY_HEADERS: &[&str] = &[
     "authorization",
+    "x-serverless-authorization",
     "content-type",
     "content-length",
     "host",
@@ -903,6 +905,16 @@ mod auth_tests {
         let errs = spec(json!({
             "kind": "bearer",
             "gateway": { "header": "authorization", "default_secret_name": "k" }
+        }))
+        .unwrap_err();
+        assert!(errs[0].message.contains("reserved"), "{errs:?}");
+    }
+
+    #[test]
+    fn gateway_may_not_take_the_iam_token_header() {
+        let errs = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "X-Serverless-Authorization", "default_secret_name": "k" }
         }))
         .unwrap_err();
         assert!(errs[0].message.contains("reserved"), "{errs:?}");
