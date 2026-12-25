@@ -494,6 +494,14 @@ variable "template_vars" {
 # (or set `enabled = false`) and that template stays "bring your own server",
 # exactly as before.
 #
+# `require_iam` (default `true`) puts Cloud Run IAM in front of the gateway:
+# only the API's service account may invoke it, with a Google-signed ID token
+# for `https://<domain>` in `X-Serverless-Authorization`, so Google rejects
+# anonymous traffic before it reaches the container. `X-Gateway-Key` stays.
+# Needs an API build that sends the token — see the rollout order in
+# docs/runbooks/hosted-gateways.md. `false` is the rollback: public ingress
+# again, guarded by the gateway key alone.
+#
 # `database = true` gives the gateway its own database and user on the shared
 # gateway Cloud SQL instance (modules/cloud-sql-gateways) and injects the DSN
 # as `database_env`. The database follows `database`, not `enabled`: turning a
@@ -503,6 +511,8 @@ variable "hosted_mcp_gateways" {
   type = map(object({
     # On/off switch for the gateway service, its identity, key and API wiring.
     enabled = optional(bool, true)
+    # Cloud Run IAM in front of the gateway (API's service account only).
+    require_iam = optional(bool, true)
     # Provision a database on the shared gateway instance (kept while off).
     database     = optional(bool, false)
     database_env = optional(string, "DATABASE_URL")

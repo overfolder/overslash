@@ -361,6 +361,10 @@ module "cloud_run" {
       secret_name   = "${k}_gateway_key"
       host          = g.domain
       key_secret_id = module.secret_manager.hosted_gateway_key_secret_ids[k]
+      # Same entry, same domain as the gateway's `custom_audiences`
+      # (module.cloud_run_mcp_gateway below), so the token the API asks for
+      # is always the one Cloud Run accepts.
+      iam_audience = g.require_iam ? "https://${g.domain}" : ""
     }
   }
 
@@ -776,9 +780,18 @@ module "cloud_run_mcp_gateway" {
   concurrency   = each.value.concurrency
   domain        = each.value.domain
 
+  # Cloud Run IAM: only the API may invoke the gateway.
+  require_iam                   = each.value.require_iam
+  invoker_service_account_email = module.iam.cloud_run_sa_email
+
+  # module.cloud_run first: turning `require_iam` on must not close the
+  # gateway before the API revision that sends the token is serving. (The
+  # API's image is not managed here — that revision must already run code
+  # that reads OVERSLASH_PLATFORM_GATEWAY_<ID>_IAM_AUDIENCE; see the runbook.)
   depends_on = [
     module.secret_manager,
     module.artifact_registry,
+    module.cloud_run,
   ]
 }
 

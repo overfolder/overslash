@@ -433,9 +433,13 @@ variable "platform_gateways" {
     secret_name   = string
     host          = string
     key_secret_id = string
+    # `https://<host>` when the gateway sits behind Cloud Run IAM: the API
+    # then sends a Google-signed ID token for it as X-Serverless-Authorization.
+    # "" = no token (IAM off on that gateway).
+    iam_audience = optional(string, "")
   }))
   default     = {}
-  description = "Hosted runtime key → platform credential (vault secret name it fills, the one host it may go to, GSM secret ID of the value)."
+  description = "Hosted runtime key → platform credential (vault secret name it fills, the one host it may go to, GSM secret ID of the value, Cloud Run IAM audience or \"\")."
 }
 
 # Deployment-supplied service-template variables (D44). Each entry becomes
@@ -550,6 +554,8 @@ locals {
     # The shipped template each key serves (`platform_gate`): only that
     # template, or a layer derived from it, may carry the key.
     { for k, g in var.platform_gateways : "OVERSLASH_PLATFORM_GATEWAY_${upper(k)}_TEMPLATE" => k },
+    # Cloud Run IAM on that gateway: the audience of the ID token to send.
+    { for k, g in var.platform_gateways : "OVERSLASH_PLATFORM_GATEWAY_${upper(k)}_IAM_AUDIENCE" => g.iam_audience if g.iam_audience != "" },
     { for k, v in var.template_vars : "OVERSLASH_TEMPLATE_VAR_${k}" => v if v != "" },
     var.trusted_proxy_hops > 0 ? { OVERSLASH_TRUSTED_PROXY_HOPS = tostring(var.trusted_proxy_hops) } : {},
     var.trusted_proxy_cidrs != "" ? { OVERSLASH_TRUSTED_PROXIES = var.trusted_proxy_cidrs } : {},
