@@ -123,6 +123,7 @@ mod mcp_oauth;
 mod mcp_oauth_reauth_new;
 mod mcp_oauth_shared_store;
 mod mcp_provider_oauth;
+mod mcp_read_elicitation;
 mod mcp_replay;
 mod mcp_require_risk;
 mod mcp_roster;
