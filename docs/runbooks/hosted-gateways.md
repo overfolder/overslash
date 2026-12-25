@@ -42,9 +42,15 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
   session to one replica.
 - `memory = 1Gi` by default: media is cached on the instance's in-memory disk
   even with Postgres. Size it against `MEDIA_MAX_BYTES` × active sessions.
-- The root module refuses a `whatsapp` entry without `env_secrets.DATABASE_URL`
-  (SQLite on Cloud Run loses every session on restart) or without
-  `env.SESSION_IDLE_TTL`.
+- `enabled` (default `true`) is the on/off switch: `false` removes the
+  service, its identity, its gateway key and the API wiring, but keeps the
+  entry and its database.
+- `database = true` gives the gateway its own database and user on the shared
+  gateway instance (below) and injects the DSN as `database_env`
+  (`DATABASE_URL`). No secret to create by hand.
+- The root module refuses an enabled `whatsapp` entry without Postgres
+  (`database = true` or `env_secrets.DATABASE_URL`; SQLite on Cloud Run loses
+  every session on restart) or without `env.SESSION_IDLE_TTL`.
 - Rolling deploys: the runtime allows one process per store and Cloud Run
   starts the new revision before stopping the old one. Set `LOCK_WAIT`
   (whatsapp-mcp-docker ≥ 0.10.0) so the new revision serves
@@ -58,26 +64,79 @@ entry instantiates `infra/modules/cloud-run-mcp-gateway/`:
 ```hcl
 hosted_mcp_gateways = {
   whatsapp = {
-    domain = "whatsapp-mcp.dev.overslash.com"
-    image  = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
+    enabled  = true
+    database = true # shared gateway instance (private IP, TLS); sets DATABASE_URL
+    domain   = "whatsapp.mcp.dev.overslash.com"
+    image    = "angelmanuel/whatsapp-mcp@sha256:ce271a2f5bdb4bafd237b4e8497b1711eaf14a7eeef2cc49edea124358917cc4" # 0.10.2
     env = {
-      SESSION_IDLE_TTL = "720h"       # required by the root module
-      MAX_SESSIONS     = "200"        # default 20 is a single-user figure
-      MEDIA_MAX_BYTES  = "104857600"  # media sits on the in-memory disk
-      MEDIA_TTL        = "24h"
-      LOCK_WAIT        = "2m"         # rolling deploys
+      SESSION_IDLE_TTL     = "720h"      # required by the root module
+      MAX_SESSIONS         = "200"       # default 20 is a single-user figure
+      MEDIA_MAX_BYTES      = "104857600" # media sits on the in-memory disk
+      MEDIA_TTL            = "24h"
+      LOCK_WAIT            = "2m"                # rolling deploys
+      DATA_DIR             = "/tmp/whatsapp-mcp" # default /data is not writable on Cloud Run
+      WHATSAPP_DEVICE_NAME = "Overslash"         # default name under "Linked devices" on the phone
     }
     env_secrets = {
-      DATABASE_URL = "overslash-dev-whatsapp-gateway-db-url"  # required by the root module
       OPERATOR_KEY = "overslash-dev-whatsapp-gateway-operator-key" # optional: operator API
     }
   }
 }
 ```
 
+`env/dev.tfvars` carries this entry with `enabled = false` and
+`database = false`; flip both to turn it on.
+
+## Shared gateway database
+
+`infra/modules/cloud-sql-gateways/`, created when any entry sets
+`database = true` (on or off). Sized by `var.gateway_db`
+(`db-f1-micro`, 10 GB by default). Decision: D-NEXT in `DECISIONS.md`
+(gateway state on its own private-IP instance).
+
+- Instance `overslash-{env}-gateway-db`, Postgres 18, **separate from the
+  API's**: every Cloud SQL built-in user is in `cloudsqlsuperuser` and
+  reaches every database on its instance, so a gateway user on the API's
+  instance could read the vault.
+- **Private IP only**, on the deployment VPC, in dev and prod alike. In dev
+  (no `use_private_vpc`) this brings up the VPC, subnet and
+  service-networking peering, but no VPC connector; the API's dev database
+  keeps its public IP.
+- **TLS from day one:** the instance is `ENCRYPTED_ONLY`, and the DSN is
+  `postgres://<key>:…@<private-ip>:5432/<key>?sslmode=require`. `require`
+  encrypts but does not pin the CA; `verify-ca` would need the instance CA
+  mounted into the gateway.
+- **Reaching it:** the gateway gets Direct VPC egress (`PRIVATE_RANGES_ONLY`)
+  from its own subnet, `overslash-{env}-gateways` (`10.0.1.0/24`, apart from
+  the API's `10.0.0.0/24` and the Valkey endpoint on it), with the tag
+  `overslash-{env}-gateway`. Two egress firewall rules on that
+  tag allow the instance's `/32` on 5432 (priority 900) and deny every other
+  RFC1918/CGNAT address (priority 1000): the API's database, Valkey and
+  anything peered later. WhatsApp traffic leaves directly, outside the VPC.
+  A gateway without `database` stays off the VPC (D39).
+- Per gateway: database `<key>`, built-in user `<key>` with a generated
+  password, and GSM secret `overslash-{env}-<key>-gateway-db-url`, read only
+  by that gateway's SA. Created through the Cloud SQL Admin API (`google`
+  provider), so no second root with a `postgresql` provider.
+- Backups + PITR (7 days), deletion protection on both Terraform and the API.
+  Not on the infra scheduler: paired sessions must stay connected.
+- Turning a gateway off keeps its database. `database = false` on the last
+  database-backed gateway fails on deletion protection until it is lifted on
+  purpose (as for the API's instance).
+- Gateways on one instance are isolated by password only (both users are in
+  `cloudsqlsuperuser`). Fine with whatsapp alone; a second database-backed
+  gateway should get its own instance, or a `postgresql`-provider root that
+  revokes `CONNECT` from `PUBLIC` per database.
+- Operator access: no public IP, so `psql` runs from inside the VPC (for
+  example a temporary VM on the subnet running
+  `cloud-sql-proxy --private-ip`).
+- Password rotation:
+  `tofu apply -replace='module.gateway_db[0].random_password.gateway["whatsapp"]'`,
+  then roll a gateway revision so it reads the new `latest`.
+
 ## WhatsApp: runtime requirements
 
-Use **whatsapp-mcp-docker ≥ 0.10.0** (0.10.0 digest above; use the
+Use **whatsapp-mcp-docker ≥ 0.10.0** (0.10.2 digest above; use the
 distroless image, not `-slim`). 0.9.0 can no longer connect to WhatsApp
 (405 client outdated) and lacks `LOCK_WAIT`, so rolling deploys fail. Releases
 before 0.9 are not safe to host:
@@ -111,7 +170,7 @@ Behaviour this deployment relies on:
 
 ```bash
 KEY=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-key)
-URL=https://whatsapp-mcp.dev.overslash.com
+URL=https://whatsapp.mcp.dev.overslash.com
 OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp                       # 401: no anonymous access
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key

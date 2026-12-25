@@ -487,14 +487,25 @@ variable "template_vars" {
 # --- Platform-hosted MCP gateways (docs/design/hosted-runtimes.md, Phase 0) ---
 #
 # The shared multi-tenant WhatsApp / Telegram servers behind
-# `services/whatsapp.yaml` and `services/telegram.yaml`. Each entry deploys one
-# Cloud Run service, generates its gateway key, and wires the API: the
-# platform credential `<key>_gateway_key` pinned to `domain`, and the template
-# variable `<KEY>_MCP_URL = https://<domain>/mcp`. Leave an entry out and that
-# template stays "bring your own server", exactly as before.
+# `services/whatsapp.yaml` and `services/telegram.yaml`. Each enabled entry
+# deploys one Cloud Run service, generates its gateway key, and wires the API:
+# the platform credential `<key>_gateway_key` pinned to `domain`, and the
+# template variable `<KEY>_MCP_URL = https://<domain>/mcp`. Leave an entry out
+# (or set `enabled = false`) and that template stays "bring your own server",
+# exactly as before.
+#
+# `database = true` gives the gateway its own database and user on the shared
+# gateway Cloud SQL instance (modules/cloud-sql-gateways) and injects the DSN
+# as `database_env`. The database follows `database`, not `enabled`: turning a
+# gateway off keeps its tenants' sessions, and turning it back on resumes them.
 variable "hosted_mcp_gateways" {
   description = "Hosted runtime key (`whatsapp`, `telegram`) → its platform-hosted gateway. See docs/runbooks/hosted-gateways.md."
   type = map(object({
+    # On/off switch for the gateway service, its identity, key and API wiring.
+    enabled = optional(bool, true)
+    # Provision a database on the shared gateway instance (kept while off).
+    database     = optional(bool, false)
+    database_env = optional(string, "DATABASE_URL")
     # Digest-pinned. Relative to the Docker Hub mirror unless `image_from_docker_hub = false`.
     image                 = string
     image_from_docker_hub = optional(bool, true)
@@ -528,17 +539,38 @@ variable "hosted_mcp_gateways" {
   # under /data without DATABASE_URL, and Cloud Run's disk is wiped on every
   # restart: every tenant would re-pair after each deploy.
   validation {
-    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env_secrets, {})), "DATABASE_URL")
-    error_message = "hosted_mcp_gateways.whatsapp needs env_secrets.DATABASE_URL: without Postgres every session is lost on restart."
+    condition = !try(var.hosted_mcp_gateways["whatsapp"].enabled, false) || (
+      try(var.hosted_mcp_gateways["whatsapp"].database, false)
+      ? try(var.hosted_mcp_gateways["whatsapp"].database_env, "DATABASE_URL") == "DATABASE_URL"
+      : contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env_secrets, {})), "DATABASE_URL")
+    )
+    error_message = "hosted_mcp_gateways.whatsapp needs Postgres: set `database = true` (shared gateway instance) or env_secrets.DATABASE_URL. Without it every session is lost on restart."
+  }
+
+  validation {
+    condition = alltrue([
+      for g in values(var.hosted_mcp_gateways) : !(g.database && contains(keys(g.env_secrets), g.database_env))
+    ])
+    error_message = "A hosted_mcp_gateways entry with `database = true` must not also set its database_env in env_secrets."
   }
 
   # Deleted instances close their session (`release_tool`), but a token that
   # is never used again (an abandoned pairing) only goes away through the
   # gateway's own sweep; unset, it holds a MAX_SESSIONS slot forever.
   validation {
-    condition     = !contains(keys(var.hosted_mcp_gateways), "whatsapp") || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
+    condition     = !try(var.hosted_mcp_gateways["whatsapp"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
     error_message = "hosted_mcp_gateways.whatsapp needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
   }
+}
+
+variable "gateway_db" {
+  description = "Sizing of the shared gateway Cloud SQL instance, created when any hosted_mcp_gateways entry sets `database = true`. Never stopped by infra_scheduler: paired sessions stay connected."
+  type = object({
+    tier         = optional(string, "db-f1-micro")
+    disk_size_gb = optional(number, 10)
+    zone         = optional(string, "europe-west1-b")
+  })
+  default = {}
 }
 
 variable "overfwd_cpu" {

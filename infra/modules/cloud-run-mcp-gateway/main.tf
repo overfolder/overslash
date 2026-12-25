@@ -131,6 +131,16 @@ variable "domain" {
   }
 }
 
+variable "vpc_egress" {
+  type = object({
+    network    = string
+    subnetwork = string
+    tags       = list(string)
+  })
+  default     = null
+  description = "Direct VPC egress (private ranges only) to the shared gateway database's private IP. The tags carry the firewall that limits it to that address. Null = no VPC at all."
+}
+
 locals {
   env_secrets = merge({ (var.key_env) = var.key_secret_id }, var.env_secrets)
 }
@@ -162,11 +172,24 @@ resource "google_cloud_run_v2_service" "gateway" {
 
     max_instance_request_concurrency = var.concurrency
 
-    # Deliberately NO vpc_access block, for the same reason as overfwd (D39):
-    # the runtime needs plain internet egress to WhatsApp/Telegram, and with no
-    # connector attached a compromised runtime reaches nothing of ours. A
-    # session store it needs (Cloud SQL, GCS) is reached over its public,
-    # IAM- or password-authenticated endpoint, never through our VPC.
+    # No VPC unless the gateway has a database, for the same reason as
+    # overfwd (D39): the runtime needs plain internet egress to
+    # WhatsApp/Telegram, and a compromised runtime should reach nothing of
+    # ours. With a database it gets Direct VPC egress for private ranges only
+    # (internet traffic still leaves directly), under a network tag whose
+    # firewall allows the gateway database's private IP on 5432 and denies
+    # every other private address: the API's database, Valkey, the rest.
+    dynamic "vpc_access" {
+      for_each = var.vpc_egress == null ? [] : [var.vpc_egress]
+      content {
+        egress = "PRIVATE_RANGES_ONLY"
+        network_interfaces {
+          network    = vpc_access.value.network
+          subnetwork = vpc_access.value.subnetwork
+          tags       = vpc_access.value.tags
+        }
+      }
+    }
 
     containers {
       image = var.image
