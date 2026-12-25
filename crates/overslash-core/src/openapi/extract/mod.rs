@@ -43,7 +43,7 @@ pub use mcp::overlay_discovered_tools;
 pub(in crate::openapi) use sensitive::parse_sensitive;
 
 pub(super) use actions::{extract_http_action, extract_platform_action};
-pub(super) use auth::{CompiledCredentials, extract_auth};
+pub(super) use auth::{CompiledCredentials, extract_auth_with};
 pub(super) use mcp::{extract_mcp_actions, extract_mcp_spec};
 use params::parse_resolver;
 pub(super) use subactions::emit_callable_subactions;

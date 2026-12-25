@@ -755,6 +755,13 @@ export interface McpDetail {
   autodiscover: boolean;
   /** ISO-8601 of the most recent `tools/list` sync; absent until first resync. */
   discovered_at?: string;
+  /**
+   * Optional per-instance credentials the template sends in their own header
+   * on the tools that need them (`x-overslash-mcp.auth.headers`), e.g. the
+   * Telegram gateway's 2FA password. Bound via `credentials[key]`, never via
+   * `secret_name` (that is the bearer on an MCP template).
+   */
+  header_secrets?: SecretSlot[];
 }
 
 /** One free-form argument row in the API Explorer, for an action whose

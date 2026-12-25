@@ -32,8 +32,19 @@ pub(crate) struct CompiledCredentials {
 /// `components.securitySchemes` into the credential model: the slots an
 /// operator binds, the non-secret values they set, and the injections that read
 /// both.
+#[cfg(test)]
 pub(crate) fn extract_auth(
     components: Option<&Value>,
+) -> Result<CompiledCredentials, Vec<ValidationIssue>> {
+    extract_auth_with(components, &[])
+}
+
+/// [`extract_auth`], where `header_reads` are the slots an MCP template's
+/// per-tool secret headers (`x-overslash-mcp.auth.headers[].secret`) read:
+/// they count as read, so declaring them is not dead config.
+pub(crate) fn extract_auth_with(
+    components: Option<&Value>,
+    header_reads: &[&str],
 ) -> Result<CompiledCredentials, Vec<ValidationIssue>> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
@@ -154,6 +165,7 @@ pub(crate) fn extract_auth(
             _ => None,
         })
         .flatten()
+        .chain(header_reads.iter().copied())
         .collect();
     for slot in &slots {
         if !read.contains(&slot.key.as_str()) {

@@ -162,6 +162,7 @@ fn child_node(pos: Pos, key: &str) -> Option<Node> {
 
         (Pos::McpBlock, "auth") => Node::At(Pos::McpAuth),
         (Pos::McpAuth, "gateway") => Node::At(Pos::McpGateway),
+        (Pos::McpAuth, "headers") => Node::At(Pos::McpSecretHeader),
         (Pos::McpBlock, "tools") => Node::At(Pos::McpTool),
         (Pos::McpBlock, "discovered_tools") => Node::At(Pos::McpToolDiscovered),
 

@@ -70,14 +70,19 @@ impl From<McpInvokeError> for AppError {
 /// access token resolved by the action resolver (which has the owner-identity
 /// and connection context that `resolve_headers` lacks). It is merged over
 /// the vault-derived headers so it is never persisted in the resolved request.
+///
+/// `tool` is the tool this client is built to call. A per-tool secret header
+/// (`McpSecretHeader`) is attached only when it names that tool; `None` (a
+/// `tools/list`, or a display resolver running on an approval) gets none.
 pub async fn build_client(
     state: &AppState,
     scope: &OrgScope,
     url: &str,
     auth: &McpAuth,
     oauth_header: Option<&overslash_core::types::AuthHeader>,
+    tool: Option<&str>,
 ) -> Result<(McpClient, reqwest::header::HeaderMap), AppError> {
-    let mut headers = mcp_auth::resolve_headers(state, scope, auth, url).await?;
+    let mut headers = mcp_auth::resolve_headers(state, scope, auth, url, tool).await?;
 
     if let Some(h) = oauth_header {
         let name = reqwest::header::HeaderName::from_bytes(h.name.as_bytes()).map_err(|_| {
@@ -125,7 +130,7 @@ pub async fn invoke(
     arguments: &Value,
     oauth_header: Option<&overslash_core::types::AuthHeader>,
 ) -> Result<ActionResult, McpInvokeError> {
-    let (client, headers) = build_client(state, scope, url, auth, oauth_header)
+    let (client, headers) = build_client(state, scope, url, auth, oauth_header, Some(tool))
         .await
         .map_err(|app| McpInvokeError {
             app,

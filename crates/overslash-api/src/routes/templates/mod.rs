@@ -578,6 +578,7 @@ fn mcp_detail_from(def: &ServiceDefinition, openapi: &serde_json::Value) -> Opti
         scopes,
         autodiscover: spec.autodiscover,
         discovered_at,
+        header_secrets: def.mcp_header_slots(),
     })
 }
 

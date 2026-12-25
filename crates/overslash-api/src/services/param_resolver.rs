@@ -400,7 +400,9 @@ pub async fn resolve_display_params_mcp(
     let deadline = tokio::time::Instant::now() + RESOLVE_TIMEOUT;
     let built = tokio::time::timeout_at(
         deadline,
-        crate::services::mcp_caller::build_client(state, scope, url, auth, oauth_header),
+        // No per-tool secret headers: a resolver only reads display data, and
+        // runs while an approval is being minted, before anyone approved it.
+        crate::services::mcp_caller::build_client(state, scope, url, auth, oauth_header, None),
     )
     .await;
     let (client, headers) = match built {

@@ -10,7 +10,7 @@
 use uuid::Uuid;
 
 use overslash_core::types::{
-    AuthHeader, McpAuth, McpGateway, McpSpec, SecretNamespace, ServiceDefinition,
+    AuthHeader, McpAuth, McpGateway, McpSecretHeader, McpSpec, SecretNamespace, ServiceDefinition,
 };
 use overslash_db::repos::connection::ConnectionRow;
 use overslash_db::repos::service_instance::ServiceInstanceRow;
@@ -116,6 +116,10 @@ pub(crate) fn mcp_base(
 ///   `instance_defaults.url`, so an org running its own deployment of an MCP
 ///   server sets it once instead of on every instance.
 /// - **Bearer:** `instance.secret_name ?? template secret_name` → else 400.
+///   Each per-tool secret header (`McpSecretHeader`) resolves to the vault
+///   path the instance binds its slot to in `credentials`, under the read
+///   rule; an unbound one is dropped (they are always optional), so the
+///   resolved copy carries only headers that can be sent.
 /// - **OAuth:** mint a live bearer from the instance's connection (see
 ///   [`resolve_instance_connection`]); when none exists yet, gate to a fresh
 ///   auth URL via `needs_authentication` — the same envelope a Try-an-action
@@ -169,6 +173,7 @@ pub(crate) async fn resolve_effective_mcp(
             secret_name: tpl_sn,
             generate: tpl_generate,
             gateway: tpl_gw,
+            headers: tpl_headers,
             ..
         } => {
             // The instance's binding is a secret path under the read rule; a
@@ -179,7 +184,10 @@ pub(crate) async fn resolve_effective_mcp(
             // of the template points at (`OrgVaultGate`) — never to one the
             // owner of a user-level instance chose. The gateway key below is
             // gated the same way, so the gate is built once for both.
-            let gate = if instance.secret_name.is_some() || tpl_gw.is_some() {
+            let binds_header = tpl_headers
+                .iter()
+                .any(|h| instance.credentials.0.contains_key(&h.secret));
+            let gate = if instance.secret_name.is_some() || tpl_gw.is_some() || binds_header {
                 Some(
                     crate::services::secret_paths::OrgVaultGate::for_instance(
                         state.db(ext),
@@ -228,11 +236,28 @@ pub(crate) async fn resolve_effective_mcp(
                 }
                 _ => None,
             };
+            let headers: Vec<McpSecretHeader> = tpl_headers
+                .iter()
+                .filter_map(|h| {
+                    let bound = instance.credentials.0.get(&h.secret)?;
+                    let path = crate::services::secret_paths::readable_slot_binding(
+                        instance.owner_identity_id,
+                        bound,
+                        gate.as_ref()?,
+                        Some(&h.secret),
+                    )?;
+                    Some(McpSecretHeader {
+                        path: Some(path.to_canonical()),
+                        ..h.clone()
+                    })
+                })
+                .collect();
             McpAuth::Bearer {
                 secret_name: Some(sn),
                 generate: false,
                 release_tool: None,
                 gateway,
+                headers,
             }
         }
         McpAuth::OAuth { provider, scopes } => {
@@ -467,11 +492,13 @@ async fn try_close_minted_session(
         }
         None => None,
     };
+    // The release tool closes a session; it needs no per-tool credential.
     let auth = McpAuth::Bearer {
         secret_name: Some(token.to_canonical()),
         generate: false,
         release_tool: None,
         gateway,
+        headers: Vec::new(),
     };
     let args = serde_json::json!({ "confirm": true });
     let call = crate::services::mcp_caller::invoke(state, scope, &url, &auth, tool, &args, None);

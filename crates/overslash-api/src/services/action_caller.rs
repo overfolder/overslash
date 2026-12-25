@@ -239,6 +239,10 @@ pub struct StoredPlatformCall {
 /// enum would break them. Detection order: platform (explicit
 /// `runtime: "platform"`), then MCP (`tool` key), then HTTP (everything
 /// else / pre-feature shape).
+///
+/// Not boxed: one payload lives per replay, briefly, and boxing the MCP
+/// variant only makes the HTTP one the outlier instead.
+#[allow(clippy::large_enum_variant)]
 pub enum ReplayPayload {
     Http(StoredCallRequest),
     Mcp(StoredMcpCall),
