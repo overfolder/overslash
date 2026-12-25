@@ -229,7 +229,7 @@ jobs:
       - uses: ./.github/actions/seed-ort-cache
       # Pin sqlx-cli to 0.9 so the CLI's offline-cache format matches the
       # workspace sqlx 0.9 (the .sqlx/ files it verifies).
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: sqlx-cli@0.9
 
@@ -364,8 +364,8 @@ jobs:
       # mold replaces the system linker (no RUSTFLAGS change, so cached
       # artifacts stay valid). Linking ~99 instrumented test binaries is
       # the bulk of a warm-cache "compile" phase; mold cuts it sharply.
-      - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1 (mutable tag)
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-llvm-cov,cargo-nextest
 
@@ -436,7 +436,7 @@ jobs:
         with:
           key: sql-policy-deps
       - uses: ./.github/actions/seed-ort-cache
-      - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
+      - uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1 (mutable tag)
       # bindgen (pg_query's build) needs libclang; make it deterministic
       # rather than relying on the runner image's LLVM layout.
       - name: Install libclang
@@ -585,8 +585,8 @@ jobs:
       # cdn.pyke.io (ort-sys prebuilt binaries) 403s from CI runners; seed
       # its cache from a release asset so cold-cache builds don't touch it.
       - uses: ./.github/actions/seed-ort-cache
-      - uses: rui314/setup-mold@da13e0b42e392e3a45d1215033a2270b849d7d36 # v1 (mutable tag)
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1 (mutable tag)
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: sqlx-cli@0.9
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -741,7 +741,7 @@ jobs:
       # The step summary above already carries the number, so a fork PR — where
       # `GITHUB_TOKEN` is read-only and this step fails — still reports it.
       - name: Comment on PR
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: diff-stats
           message: ${{ steps.stats.outputs.markdown }}
