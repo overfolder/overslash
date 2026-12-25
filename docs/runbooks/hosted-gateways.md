@@ -67,7 +67,7 @@ hosted_mcp_gateways = {
     enabled  = true
     database = true # shared gateway instance (private IP, TLS); sets DATABASE_URL
     domain   = "whatsapp.mcp.dev.overslash.com"
-    image    = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
+    image    = "angelmanuel/whatsapp-mcp@sha256:ce271a2f5bdb4bafd237b4e8497b1711eaf14a7eeef2cc49edea124358917cc4" # 0.10.2
     env = {
       SESSION_IDLE_TTL     = "720h"      # required by the root module
       MAX_SESSIONS         = "200"       # default 20 is a single-user figure
@@ -136,7 +136,7 @@ hosted_mcp_gateways = {
 
 ## WhatsApp: runtime requirements
 
-Use **whatsapp-mcp-docker ≥ 0.10.0** (0.10.0 digest above; use the
+Use **whatsapp-mcp-docker ≥ 0.10.0** (0.10.2 digest above; use the
 distroless image, not `-slim`). 0.9.0 can no longer connect to WhatsApp
 (405 client outdated) and lacks `LOCK_WAIT`, so rolling deploys fail. Releases
 before 0.9 are not safe to host:
