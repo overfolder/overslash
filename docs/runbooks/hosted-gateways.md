@@ -66,7 +66,7 @@ hosted_mcp_gateways = {
   whatsapp = {
     enabled  = true
     database = true # shared gateway instance (private IP, TLS); sets DATABASE_URL
-    domain   = "whatsapp-mcp.dev.overslash.com"
+    domain   = "whatsapp.mcp.dev.overslash.com"
     image    = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
     env = {
       SESSION_IDLE_TTL = "720h"       # required by the root module
@@ -74,6 +74,7 @@ hosted_mcp_gateways = {
       MEDIA_MAX_BYTES  = "104857600"  # media sits on the in-memory disk
       MEDIA_TTL        = "24h"
       LOCK_WAIT        = "2m"         # rolling deploys
+      DATA_DIR         = "/tmp/whatsapp-mcp" # default /data is not writable on Cloud Run
     }
     env_secrets = {
       OPERATOR_KEY = "overslash-dev-whatsapp-gateway-operator-key" # optional: operator API
@@ -168,7 +169,7 @@ Behaviour this deployment relies on:
 
 ```bash
 KEY=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-key)
-URL=https://whatsapp-mcp.dev.overslash.com
+URL=https://whatsapp.mcp.dev.overslash.com
 OP=$(gcloud secrets versions access latest --secret=overslash-dev-whatsapp-gateway-operator-key)
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp                       # 401: no anonymous access
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Gateway-Key: $KEY" $URL/sessions # 401 operator_key

@@ -116,12 +116,12 @@ overfwd_domain = "mailbox.dev.overslash.com"
 # with a `whatsapp` database, user and DSN secret, plus the VPC it lives on
 # (no connector). Turning `enabled` back off later keeps the database,
 # so paired sessions survive. Needs a manual
-# `whatsapp-mcp.dev CNAME ghs.googlehosted.com` at the registrar.
+# `whatsapp.mcp.dev CNAME ghs.googlehosted.com` at the registrar.
 hosted_mcp_gateways = {
   whatsapp = {
-    enabled  = false
-    database = false
-    domain   = "whatsapp-mcp.dev.overslash.com"
+    enabled  = true
+    database = true
+    domain   = "whatsapp.mcp.dev.overslash.com"
     image    = "angelmanuel/whatsapp-mcp@sha256:fe5e21bd11198013d3a7ee7e7c404c6bb207b9700ec1051ad36caa34d29b1728" # 0.10.0
     env = {
       SESSION_IDLE_TTL = "720h"
@@ -129,6 +129,9 @@ hosted_mcp_gateways = {
       MEDIA_MAX_BYTES  = "104857600"
       MEDIA_TTL        = "24h"
       LOCK_WAIT        = "2m"
+      # The image runs as uid 1000 and Cloud Run has no writable /data. Only the
+      # media cache lives here; sessions are in Postgres.
+      DATA_DIR = "/tmp/whatsapp-mcp"
     }
   }
 }
