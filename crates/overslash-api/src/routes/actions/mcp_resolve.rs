@@ -396,7 +396,9 @@ pub(crate) async fn resolve_mcp_gateway(
 /// owner chose, or one re-bound to another instance, keeps its session.
 /// Best-effort and bounded — a gateway that is down, slow or refuses must not
 /// keep the delete from completing; its own idle sweep is the backstop. The
-/// tool's arguments are always empty: the bearer is what names the session.
+/// bearer is what names the session, so the only argument is
+/// `{"confirm": true}`: both gateways' `session_close` refuse to run without
+/// it, as a guard against an agent closing a session by accident.
 ///
 /// Returns whether the tool was called and reported success.
 pub(crate) async fn close_minted_session(
@@ -471,8 +473,8 @@ async fn try_close_minted_session(
         release_tool: None,
         gateway,
     };
-    let no_args = serde_json::json!({});
-    let call = crate::services::mcp_caller::invoke(state, scope, &url, &auth, tool, &no_args, None);
+    let args = serde_json::json!({ "confirm": true });
+    let call = crate::services::mcp_caller::invoke(state, scope, &url, &auth, tool, &args, None);
     match tokio::time::timeout(std::time::Duration::from_secs(10), call).await {
         Ok(Ok(result)) => {
             let is_error = serde_json::from_str::<serde_json::Value>(&result.body)
