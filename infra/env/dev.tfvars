@@ -132,6 +132,9 @@ hosted_mcp_gateways = {
       # The image runs as uid 1000 and Cloud Run has no writable /data. Only the
       # media cache lives here; sessions are in Postgres.
       DATA_DIR = "/tmp/whatsapp-mcp"
+      # Name shown under "Linked devices" on the phone, unless pairing_start
+      # passes its own device_name.
+      WHATSAPP_DEVICE_NAME = "Overslash"
     }
   }
 }
