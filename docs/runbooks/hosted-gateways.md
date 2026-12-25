@@ -87,6 +87,10 @@ hosted_mcp_gateways = {
 `env/dev.tfvars` carries this entry with `enabled = false` and
 `database = false`; flip both to turn it on.
 
+Hostnames follow one pattern: `<gateway>.mcp.overslash.com` in prod and
+`<gateway>.mcp.dev.overslash.com` in dev (e.g. `whatsapp.mcp.overslash.com`).
+Each needs its own CNAME to `ghs.googlehosted.com`.
+
 ## Shared gateway database
 
 `infra/modules/cloud-sql-gateways/`, created when any entry sets
