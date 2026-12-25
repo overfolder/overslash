@@ -91,6 +91,10 @@ hosted_mcp_gateways = {
 `env/dev.tfvars` carries this entry with `enabled = false` and
 `database = false`; flip both to turn it on.
 
+Hostnames follow one pattern: `<gateway>.mcp.overslash.com` in prod and
+`<gateway>.mcp.dev.overslash.com` in dev (e.g. `whatsapp.mcp.overslash.com`).
+Each needs its own CNAME to `ghs.googlehosted.com`.
+
 ## Cloud Run IAM
 
 `require_iam = true` (the default) on an entry:
@@ -158,7 +162,7 @@ add `-H "X-Serverless-Authorization: Bearer $(gcloud auth print-identity-token)"
 
 `infra/modules/cloud-sql-gateways/`, created when any entry sets
 `database = true` (on or off). Sized by `var.gateway_db`
-(`db-f1-micro`, 10 GB by default). Decision: D-NEXT in `DECISIONS.md`
+(`db-f1-micro`, 10 GB by default). Decision: D158 in `DECISIONS.md`
 (gateway state on its own private-IP instance).
 
 - Instance `overslash-{env}-gateway-db`, Postgres 18, **separate from the

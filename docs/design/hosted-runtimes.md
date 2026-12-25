@@ -51,10 +51,10 @@ decisions survive into whatever we build later, and because Phase 0 was chosen
 ### Shape
 
 ```
-Agent ──► Overslash API ──► https://whatsapp-mcp.overslash.com/mcp   (Cloud Run, gVisor)
+Agent ──► Overslash API ──► https://whatsapp.mcp.overslash.com/mcp   (Cloud Run, gVisor)
                        │       Authorization: Bearer <session token>    ← per instance, minted by Overslash
                        │       X-Gateway-Key: <platform key>            ← platform rung, host-pinned
-                       ├──► https://telegram-mcp.overslash.com/mcp     (same shape)
+                       ├──► https://telegram.mcp.overslash.com/mcp     (same shape)
                        └──► https://mailbox.overslash.com/email/*      (overfwd, D39, unchanged)
 ```
 
