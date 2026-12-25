@@ -28,10 +28,11 @@ ignore = [
     # paste 1.0.15 — unmaintained (the author archived it), not a
     # vulnerability. A proc-macro: it runs at build time only and contributes
     # no runtime code. Pulled in by tokenizers (via fastembed) and rav1e (via
-    # image, via fastembed); neither has dropped it. Re-check on review: has
-    # tokenizers switched to `pastey` or similar, and is there a RUSTSEC
+    # image, via fastembed). tokenizers dropped it in 1.0.1, a semver-major past
+    # the version locked here; rav1e 0.8.1, its newest, still uses it. Re-check
+    # on review: has rav1e dropped it, and is there a RUSTSEC
     # *vulnerability* (not just unmaintained) against paste?
-    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, not vulnerable; build-time proc-macro only, via fastembed -> tokenizers/rav1e. No maintained release to move to. review-by: 2026-12-22" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, not vulnerable; build-time proc-macro only, via fastembed -> tokenizers/rav1e. No maintained release to move to. review-by: 2027-03-23" },
 
     # unsafe-libyaml 0.2.11 — unmaintained (the author archived it), not a
     # vulnerability. Unlike paste this is runtime code: serde_yaml (itself
@@ -40,7 +41,7 @@ ignore = [
     # remedy is moving off serde_yaml (e.g. serde-saphyr), which is a code
     # change, not a version bump. Re-check on review: has that migration
     # landed, and is there a RUSTSEC *vulnerability* against unsafe-libyaml?
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml: unmaintained, not vulnerable; parses service templates via serde_yaml. No maintained release; fix is migrating off serde_yaml. review-by: 2026-12-22" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml: unmaintained, not vulnerable; parses service templates via serde_yaml. No maintained release; fix is migrating off serde_yaml. review-by: 2027-03-23" },
 ]
 
 [licenses]
