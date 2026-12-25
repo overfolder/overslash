@@ -92,7 +92,7 @@ hosted_mcp_gateways = {
 (`db-f1-micro`, 10 GB by default). Decision: D-NEXT in `DECISIONS.md`
 (gateway state on its own private-IP instance).
 
-- Instance `overslash-{env}-gateway-db`, Postgres 16, **separate from the
+- Instance `overslash-{env}-gateway-db`, Postgres 18, **separate from the
   API's**: every Cloud SQL built-in user is in `cloudsqlsuperuser` and
   reaches every database on its instance, so a gateway user on the API's
   instance could read the vault.

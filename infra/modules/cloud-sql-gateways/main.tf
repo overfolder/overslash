@@ -81,9 +81,11 @@ variable "rotation" {
   description = "Rotation settings for the DSN secrets (class `database`), from modules/secret-manager's `rotation` output."
 }
 
+# Postgres 18: GA and Cloud SQL's default major. Starts a version ahead of the
+# API's instance (16), which moves up in a follow-up in-place upgrade.
 resource "google_sql_database_instance" "gateways" {
   name             = "${var.base_prefix}-gateway-db"
-  database_version = "POSTGRES_16"
+  database_version = "POSTGRES_18"
   region           = var.region
   project          = var.project_id
 
