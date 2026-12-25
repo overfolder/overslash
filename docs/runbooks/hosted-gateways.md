@@ -289,10 +289,19 @@ Behaviour this deployment relies on:
 - Pairing over MCP: `pairing_start` returns a `tg://login` code to show as a
   QR (Telegram › Settings › Devices › Link Desktop Device);
   `pairing_complete` waits for the scan and returns a fresh code each time
-  Telegram rotates it. Accounts with two-step verification get
-  `password_required` and are not paired yet (the password path is being
-  designed so the password never appears in tool arguments, approvals, logs
-  or the audit trail).
+  Telegram rotates it.
+- Two-step verification: the instance's optional `telegram_2fa_password`
+  credential (dashboard: "Telegram 2FA password", bound via
+  `credentials.telegram_2fa_password`) is sent as `X-Telegram-Password` on
+  `pairing_start` / `pairing_complete` only (`x-overslash-mcp.auth.headers`),
+  never as an argument, so agents, approvals and the audit trail never see
+  it. The gateway takes the header off every request, holds it in memory for
+  one pairing window, uses it once after the scan (Telethon's SRP proof; the
+  password never goes to Telegram) and never stores or logs it. Without it a
+  2FA account gets `password_required`; a wrong one, `password_invalid`
+  (tried once — Telegram rate-limits guesses). Nothing is stored either way.
+  The secret stays in the owner's vault after pairing (TECH_DEBT: "The
+  Telegram 2FA password outlives the pairing it is for").
 - `session_close` (`risk: delete`, the template's `auth.release_tool`) logs
   the session out of Telegram and deletes it; the next call starts a fresh
   unpaired session under the same token. Overslash calls it with

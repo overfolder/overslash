@@ -15,6 +15,19 @@ info:
 x-overslash-runtime: mcp
 servers: []
 paths: {}
+components:
+  x-overslash-secrets:
+    # Sent only on the pairing tools (`x-overslash-mcp.auth.headers` below),
+    # never as a tool argument, so no agent, approval or audit entry sees it.
+    telegram_2fa_password:
+      label: Telegram 2FA password
+      description: >-
+        Only for accounts with two-step verification (Telegram › Settings ›
+        Privacy and Security › Two-Step Verification). Used once, when the
+        session is paired; leave empty otherwise.
+      default_secret_name: telegram_2fa_password
+      source: instance
+      optional: true
 x-overslash-mcp:
   # Two ways to run this, picked per instance (hosted-runtimes.md, Phase 0):
   #
@@ -53,6 +66,14 @@ x-overslash-mcp:
       header: X-Gateway-Key
       default_secret_name: telegram_gateway_key
       optional: true
+    # The account's two-step verification password, for pairing only: the
+    # hosted fork uses it once after the QR scan (an SRP proof, so the
+    # password itself never reaches Telegram) and never stores it. Omitted
+    # when the instance binds nothing. An upstream container ignores it.
+    headers:
+      - header: X-Telegram-Password
+        secret: telegram_2fa_password
+        tools: [pairing_start, pairing_complete]
   # Tools are authored inline (globals ship their tool list in-repo).
   # `autodiscover: true` lets `POST /v1/services/{id}/mcp/resync` populate the
   # *instance's* `discovered_tools` from a live tools/list; those are overlaid

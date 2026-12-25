@@ -85,7 +85,10 @@ commits to:
 5. **Pairing through MCP tools**, as `whatsapp.yaml` already declares
    (`pairing_start` / `pairing_complete`). Telegram's fork exposes the same
    pair of tools over Telethon's QR login, replacing the anonymous `/setup`
-   page.
+   page. A Telegram account with two-step verification also needs its
+   password once, at pairing: the instance's optional `telegram_2fa_password`
+   credential rides `X-Telegram-Password` on the two pairing tools only
+   (`x-overslash-mcp.auth.headers`), never as an argument.
 6. **Garbage collection.** Sessions that were never paired, or that have been
    logged out or idle for N days, are deleted server-side, much like
    fast-mcp-telegram's `TELEGRAM_INACTIVE_SESSION_DAYS`. When an instance is
