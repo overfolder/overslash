@@ -95,7 +95,15 @@ x-overslash-mcp:
             description: "Optional E.164 phone number (digits only, no `+`). When set, returns a phone-link code in addition to the QR."
           device_name:
             type: string
-            description: "Label shown on the paired phone; defaults to `WHATSAPP_DEVICE_NAME` env or `whatsapp-mcp`."
+            description: "Name the phone lists under Linked devices once paired. Leave unset to use the gateway's own `WHATSAPP_DEVICE_NAME` setting."
+            # Pinnable so an org layer can brand its devices
+            # (`instance_defaults.config.device_name`) and an instance can
+            # name its own. Precedence: caller arg > instance config > org
+            # layer default > the gateway's WHATSAPP_DEVICE_NAME (the arg is
+            # omitted when none of the first three is set). The name is fixed
+            # at pairing: a phone already linked keeps its old one until it
+            # pairs again.
+            x-overslash-instance-config: true
         required: []
 
     - name: pairing_complete
