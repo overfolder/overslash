@@ -262,11 +262,13 @@ application (`API_ID` / `API_HASH` at my.telegram.org).
 The runtime is our fork, **angel-manuel/fast-mcp-telegram**, in hosted mode
 (`HOSTED_MODE=true`). It is upstream fast-mcp-telegram plus a short series of
 commits, rebased onto each upstream release by a scheduled workflow (reported
-in the fork's issues, adopted by hand). Release tags name their upstream base,
-`<upstream>-overslash.<n>` (e.g. `0.47.1-overslash.1`), and each publishes a
-linux/amd64 + linux/arm64 image (`ghcr.io/angel-manuel/fast-mcp-telegram`, and
-Docker Hub `angelmanuel/fast-mcp-telegram` once its secrets are set) whose
-digest is in the release notes: pin that. The fork's `FORK.md` is the
+in the fork's issues, adopted by hand). Releases are cut by release-please, as
+for whatsapp-mcp-docker: merging its release pull request tags
+`<upstream>-overslash.<n>` (e.g. `0.47.1-overslash.1`) and publishes a
+linux/amd64 + linux/arm64 image (Docker Hub `angelmanuel/fast-mcp-telegram`,
+which Cloud Run pulls through the mirror, and
+`ghcr.io/angel-manuel/fast-mcp-telegram`) whose digest is in the release
+notes: pin that. The fork's `FORK.md` is the
 reference for everything below.
 
 Behaviour this deployment relies on:
@@ -307,45 +309,48 @@ Behaviour this deployment relies on:
   unpaired session under the same token. Overslash calls it with
   `{"confirm": true}` when an instance with a minted token is deleted.
 - `SESSION_IDLE_TTL` (≥ `1h`, unset = never) deletes sessions idle that long,
-  by real last use (unpaired sessions from creation), on disk and in S3.
-- Storage: `SESSION_DIR` on a local disk, or S3-compatible object storage
-  (`S3_SESSION_STORAGE=true`, `AWS_S3_BUCKET`, `AWS_ENDPOINT_URL`). Cloud Run
-  has no persistent disk, so there it must be object storage, and the backend
-  must honour conditional writes (`If-None-Match` / `If-Match`); the gateway
-  checks at startup and refuses one that does not.
-- One owner per store: `flock` on disk, a renewed lease object on S3. Set
+  by real last use (unpaired sessions from creation), on every backend.
+- Storage: Postgres when `DATABASE_URL` is set (what `database = true`
+  injects; it creates its two tables, `hosted_sessions` and
+  `hosted_session_data`), else `SESSION_DIR` on a local disk, or S3-compatible
+  object storage (`S3_SESSION_STORAGE=true`, `AWS_S3_BUCKET`,
+  `AWS_ENDPOINT_URL`; the backend must honour conditional writes). Cloud Run
+  has no persistent disk, so there it is Postgres (or S3); tofu refuses a
+  `telegram` entry with neither.
+- One owner per store: `flock` on disk, a Postgres advisory lock held by the
+  gateway's one database connection, a renewed lease object on S3. Set
   `LOCK_WAIT` (e.g. `2m`) for rolling deploys: the new revision answers
   `/healthz`, waits for the lock and takes over once the old one has written
   its sessions back and stopped. Without it a second copy refuses to start.
-  A copy that loses its S3 lease disconnects every session and exits.
+  A copy that loses its lease (or its database connection, and with it the
+  advisory lock) disconnects every session and exits.
 - `MAX_ACTIVE_SESSIONS` (default 10) caps connected Telegram clients; going
   over it disconnects the least recently used one and keeps its session.
 - `report_issue` and telemetry are off in hosted mode: nothing about tenants
   reaches the upstream maintainer's collector.
 
-Sketch of the entry once it can be enabled (values to confirm then):
+Sketch of the entry once it can be enabled (values to confirm then). Tofu
+requires `env.HOSTED_MODE = "true"`, durable storage (`database = true`,
+`env_secrets.DATABASE_URL`, or `env.S3_SESSION_STORAGE = "true"`) and
+`env.SESSION_IDLE_TTL`:
 
 ```hcl
 hosted_mcp_gateways = {
   telegram = {
-    enabled = true
-    domain  = "telegram.mcp.dev.overslash.com"
-    image   = "angelmanuel/fast-mcp-telegram@sha256:<digest from the release>" # 0.47.1-overslash.1
+    enabled  = true
+    database = true # own database on the shared gateway instance → DATABASE_URL
+    domain   = "telegram.mcp.dev.overslash.com"
+    image    = "angelmanuel/fast-mcp-telegram@sha256:<digest from the release>" # 0.47.1-overslash.1
     env = {
-      HOSTED_MODE        = "true"
-      SESSION_DIR        = "/tmp/sessions"
-      S3_SESSION_STORAGE = "true"
-      AWS_S3_BUCKET      = "<bucket>"
-      AWS_ENDPOINT_URL   = "<S3-compatible endpoint>"
-      MAX_SESSIONS       = "200"
-      SESSION_IDLE_TTL   = "720h"
-      LOCK_WAIT          = "2m"
+      HOSTED_MODE      = "true"
+      SESSION_DIR      = "/tmp/sessions" # Telethon's working copy only
+      MAX_SESSIONS     = "200"
+      SESSION_IDLE_TTL = "720h"
+      LOCK_WAIT        = "2m"
     }
     env_secrets = {
-      API_ID                = "<secret>"
-      API_HASH              = "<secret>"
-      AWS_ACCESS_KEY_ID     = "<secret>"
-      AWS_SECRET_ACCESS_KEY = "<secret>"
+      API_ID   = "<secret>"
+      API_HASH = "<secret>"
     }
   }
 }
