@@ -18,8 +18,8 @@ all-features = true
 [advisories]
 # Vulnerability advisories are always errors (not configurable since
 # cargo-deny 0.16). Unmaintained crates: only flag them when the dependency
-# is one we could actually act on, i.e. anywhere in the graph — `paste` below
-# is the only current hit and is ignored with a reason.
+# is one we could actually act on, i.e. anywhere in the graph — each current
+# hit is ignored below with a reason.
 unmaintained = "all"
 # A yanked version was pulled by its author, usually for a reason worth
 # knowing; `cargo update -p <crate>` is almost always enough.
@@ -27,12 +27,21 @@ yanked = "deny"
 ignore = [
     # paste 1.0.15 — unmaintained (the author archived it), not a
     # vulnerability. A proc-macro: it runs at build time only and contributes
-    # no runtime code. Pulled in by tokenizers (via fastembed) and rav1e (via
-    # image, via fastembed). tokenizers dropped it in 1.0.1, a semver-major past
-    # the version locked here; rav1e 0.8.1, its newest, still uses it. Re-check
+    # no runtime code. Pulled in by rav1e (via image, via fastembed); tokenizers
+    # dropped it in 1.0.1, but rav1e 0.8.1, its newest, still uses it. Re-check
     # on review: has rav1e dropped it, and is there a RUSTSEC
     # *vulnerability* (not just unmaintained) against paste?
-    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, not vulnerable; build-time proc-macro only, via fastembed -> tokenizers/rav1e. No maintained release to move to. review-by: 2027-03-23" },
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained, not vulnerable; build-time proc-macro only, via fastembed -> image -> rav1e. No maintained release to move to. review-by: 2027-03-23" },
+
+    # fxhash 0.2.1 — unmaintained (the owner went inactive), not a
+    # vulnerability. A small non-cryptographic hasher: ptr_hash uses it to build
+    # the perfect-hash vocabulary table in tokenizers 1.x (via tk-encode, via
+    # fastembed 8). The input is the embedding model's own vocabulary, not
+    # tenant data, so HashDoS is not in play. ptr_hash 2.1.5 is its newest
+    # release and still depends on it. Re-check on review: has ptr_hash or
+    # tokenizers moved to rustc-hash, and is there a RUSTSEC *vulnerability*
+    # against fxhash?
+    { id = "RUSTSEC-2025-0057", reason = "fxhash: unmaintained, not vulnerable; non-cryptographic hasher over the model vocabulary, via fastembed -> tokenizers -> tk-encode -> ptr_hash. No release drops it yet. review-by: 2027-03-23" },
 
     # unsafe-libyaml 0.2.11 — unmaintained (the author archived it), not a
     # vulnerability. Unlike paste this is runtime code: serde_yaml (itself
