@@ -74,7 +74,8 @@ module "networking" {
   region      = var.region
   base_prefix = local.base_prefix
 
-  enable_connector = var.use_private_vpc
+  enable_connector      = var.use_private_vpc
+  enable_gateway_subnet = local.gateway_db_enabled
 
   depends_on = [google_project_service.apis]
 }
@@ -760,12 +761,12 @@ module "cloud_run_mcp_gateway" {
     each.value.env_secrets,
     each.value.database ? { (each.value.database_env) = module.gateway_db[0].dsn_secret_ids[each.key] } : {},
   )
-  # Direct VPC egress (private ranges only) to reach the database's private
-  # IP; the firewall in modules/cloud-sql-gateways lets the tag reach that one
-  # address and nothing else private.
+  # Direct VPC egress (private ranges only) from the gateways' own subnet to
+  # reach the database's private IP; the firewall in modules/cloud-sql-gateways
+  # lets the tag reach that one address and nothing else private.
   vpc_egress = each.value.database ? {
     network    = module.networking[0].vpc_id
-    subnetwork = module.networking[0].subnet_id
+    subnetwork = module.networking[0].gateway_subnet_id
     tags       = [module.gateway_db[0].network_tag]
   } : null
   cpu           = each.value.cpu

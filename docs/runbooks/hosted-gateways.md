@@ -105,7 +105,9 @@ hosted_mcp_gateways = {
   encrypts but does not pin the CA; `verify-ca` would need the instance CA
   mounted into the gateway.
 - **Reaching it:** the gateway gets Direct VPC egress (`PRIVATE_RANGES_ONLY`)
-  with the tag `overslash-{env}-gateway`. Two egress firewall rules on that
+  from its own subnet, `overslash-{env}-gateways` (`10.0.1.0/24`, apart from
+  the API's `10.0.0.0/24` and the Valkey endpoint on it), with the tag
+  `overslash-{env}-gateway`. Two egress firewall rules on that
   tag allow the instance's `/32` on 5432 (priority 900) and deny every other
   RFC1918/CGNAT address (priority 1000): the API's database, Valkey and
   anything peered later. WhatsApp traffic leaves directly, outside the VPC.
