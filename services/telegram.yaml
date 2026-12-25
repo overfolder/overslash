@@ -5,12 +5,13 @@ info:
   key: telegram
   category: Communication
   description: >
-    Read and send Telegram messages via a self-hosted fast-mcp-telegram
-    container (https://github.com/leshchenko1979/fast-mcp-telegram), which
-    connects to a personal Telegram account over MTProto (Telethon) and
-    exposes its tools over Streamable HTTP MCP with mandatory bearer auth.
-    Each container holds one Telegram session (one phone number); operators
-    run one container per end-user/account.
+    Read and send Telegram messages from a personal Telegram account over
+    MTProto (Telethon), through fast-mcp-telegram
+    (https://github.com/leshchenko1979/fast-mcp-telegram) served over
+    Streamable HTTP MCP with mandatory bearer auth. Either the deployment's
+    shared hosted gateway (our fork, https://github.com/angel-manuel/fast-mcp-telegram,
+    paired over MCP with pairing_start / pairing_complete), or a
+    self-hosted container the operator pairs through its own /setup page.
 x-overslash-runtime: mcp
 servers: []
 paths: {}
@@ -24,16 +25,30 @@ x-overslash-mcp:
   #   instance's session token (`generate`), the gateway creates the session
   #   on first sight, and `telegram_gateway_key` rides in X-Gateway-Key, filled
   #   from the platform (pinned to that host) unless the org stores its own.
+  #   The gateway is our fork of fast-mcp-telegram in hosted mode
+  #   (https://github.com/angel-manuel/fast-mcp-telegram, FORK.md): the
+  #   session is paired with pairing_start / pairing_complete below and
+  #   every other tool answers `not_paired` until then.
   #
   # • Self-hosted. Unset, `url` is null (D44's `?` form) and nothing changes
   #   from before: the operator supplies both when creating the instance —
-  #     url        — their own fast-mcp-telegram endpoint (e.g. https://host/mcp — plain http is refused)
-  #     secret_name — vault key that holds the container's bearer AUTH_TOKEN
-  #   No gateway key is stored, so no X-Gateway-Key is sent (`optional`).
+  #     url        — their own fast-mcp-telegram endpoint (e.g. https://host/v1/mcp — plain http is refused)
+  #     secret_name — vault key that holds the session's bearer token
+  #   An upstream container (pairs through its own /setup page) needs no
+  #   gateway key, so none is stored and no X-Gateway-Key is sent
+  #   (`optional`); the pairing and session tools below do not exist there.
+  #   A self-hosted copy of the fork in hosted mode takes any 32+ character
+  #   URL-safe token and refuses requests without its GATEWAY_KEY: store that
+  #   as `telegram_gateway_key` and pair over MCP as on the hosted gateway.
   url: ${TELEGRAM_MCP_URL?}
   auth:
     kind: bearer
     generate: true
+    # Deleting an instance closes its session on the gateway (logs out of
+    # Telegram, deletes the stored session) instead of leaving it to the
+    # gateway's idle sweep. Only for a token Overslash minted, so it never
+    # reaches a self-hosted upstream container.
+    release_tool: session_close
     gateway:
       header: X-Gateway-Key
       default_secret_name: telegram_gateway_key
@@ -53,6 +68,55 @@ x-overslash-mcp:
   # forms, not MCP tool `input_schema` properties).
   autodiscover: true
   tools:
+    # ── pairing and session lifecycle (hosted fork only; mutate session
+    # state, exempt from the gateway's `not_paired` gate) ──
+    - name: pairing_start
+      risk: write
+      description: "Start pairing this Telegram session: returns a tg://login code to show as a QR and scan in Telegram > Settings > Devices > Link Desktop Device"
+      disclose:
+        - label: Effect
+          filter: '"Links a new Telegram login to this session once someone scans the code"'
+      input_schema:
+        type: object
+        properties: {}
+        required: []
+
+    - name: pairing_complete
+      risk: write
+      description: "Wait up to {wait_seconds} for the pairing to change: a rotated code to show, success, password_required, timeout or error"
+      disclose:
+        - label: Wait seconds
+          filter: .arguments.wait_seconds // empty
+      input_schema:
+        type: object
+        properties:
+          wait_seconds:
+            type: integer
+            minimum: 0
+            maximum: 120
+            default: 60
+            description: "Max seconds to wait. 0 = return the current state without blocking."
+        required: []
+
+    # Ends this instance's session on the gateway: logs out of Telegram and
+    # deletes the stored session. The token stays in the vault, so the next
+    # call opens a fresh, unpaired session under it — closing is "forget this
+    # account", not "delete the instance".
+    - name: session_close
+      risk: delete
+      description: "Close this Telegram session: log it out of the account and delete everything the gateway stores for it"
+      disclose:
+        - label: Effect
+          filter: 'if .arguments.confirm == true then "Logs this session out of Telegram and deletes it; pairing is needed again" else empty end'
+      input_schema:
+        type: object
+        properties:
+          confirm:
+            type: boolean
+            const: true
+            description: "Must be true. The session is logged out and deleted; the next call starts a new, unpaired session that needs pairing again."
+        required: [confirm]
+
     # ── read ──
     - name: search_messages_globally
       risk: read

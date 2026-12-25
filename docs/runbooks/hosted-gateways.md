@@ -255,22 +255,94 @@ Then create a WhatsApp instance in the dashboard with no URL and call
 
 ## Telegram
 
-Not deployable yet; leave `telegram` out of `hosted_mcp_gateways`. Checked
-against fast-mcp-telegram 0.47.0 (2026-12-16).
+Not deployed yet; leave `telegram` out of `hosted_mcp_gateways` until the
+hosting decision lands and a person has registered the deployment's Telegram
+application (`API_ID` / `API_HASH` at my.telegram.org).
 
-Already there: one process serving many bearer tokens, the same token shape
-Overslash mints (43 URL-safe characters), QR login, and S3-compatible session
-storage (`S3_SESSION_STORAGE`).
+The runtime is our fork, **angel-manuel/fast-mcp-telegram**, in hosted mode
+(`HOSTED_MODE=true`). It is upstream fast-mcp-telegram plus a short series of
+commits, rebased onto each upstream release by a scheduled workflow (reported
+in the fork's issues, adopted by hand). Release tags name their upstream base,
+`<upstream>-overslash.<n>` (e.g. `0.47.1-overslash.1`), and each publishes a
+linux/amd64 + linux/arm64 image (`ghcr.io/angel-manuel/fast-mcp-telegram`, and
+Docker Hub `angelmanuel/fast-mcp-telegram` once its secrets are set) whose
+digest is in the release notes: pin that. The fork's `FORK.md` is the
+reference for everything below.
 
-Still missing, in a fork or upstream:
+Behaviour this deployment relies on:
 
-- A gateway key. Nothing checks `X-Gateway-Key`.
-- Lazy sessions. A token without a session file is refused, so a token minted
-  by Overslash never works; tokens come only from the web setup.
-- Pairing over MCP. QR login exists only as the anonymous `/setup` web pages,
-  which must also be closed on a shared host.
-- A session-closing tool for `auth.release_tool`. Deletion is the web form
-  `POST /setup/delete`.
-- Hashed tokens at rest. The S3 object name is the plain bearer token.
-- Idle cleanup in S3 mode, where `TELEGRAM_INACTIVE_SESSION_DAYS` is skipped.
-- A quiet `/health`. It is anonymous and lists token prefixes.
+- Refuses to start in hosted mode without `GATEWAY_KEY` (≥ 32 characters).
+  Every route except `GET /healthz` answers `401 gateway_key` without it,
+  including `/mtproto-api/*`, attachment downloads and `/.well-known/*`.
+  `/healthz` answers `{"status": "ok"}` and nothing about sessions.
+- The web setup pages (`/setup*`), `/download-config` and URL-path tokens
+  (`/v1/url_auth/…`) do not exist in hosted mode (`404`).
+- Serves MCP at `/mcp` (alias of upstream's `/v1/mcp`) and liveness at
+  `/healthz` (alias of `/health`), the module's defaults; it listens on
+  `PORT`, which Cloud Run sets.
+- `POST /mcp` with a valid key and an unknown, well-formed token (32–512
+  URL-safe characters) creates an unpaired session; over `MAX_SESSIONS`
+  (default 20) it answers `503 session_limit`. Other routes never create
+  sessions. Telegram tools answer `not_paired` until the session is paired.
+- The token is never stored or logged: the gateway swaps it for its SHA-256
+  (base64url) before anything else runs, and names files and objects by that.
+- Pairing over MCP: `pairing_start` returns a `tg://login` code to show as a
+  QR (Telegram › Settings › Devices › Link Desktop Device);
+  `pairing_complete` waits for the scan and returns a fresh code each time
+  Telegram rotates it. Accounts with two-step verification get
+  `password_required` and are not paired yet (the password path is being
+  designed so the password never appears in tool arguments, approvals, logs
+  or the audit trail).
+- `session_close` (`risk: delete`, the template's `auth.release_tool`) logs
+  the session out of Telegram and deletes it; the next call starts a fresh
+  unpaired session under the same token. Overslash calls it with
+  `{"confirm": true}` when an instance with a minted token is deleted.
+- `SESSION_IDLE_TTL` (≥ `1h`, unset = never) deletes sessions idle that long,
+  by real last use (unpaired sessions from creation), on disk and in S3.
+- Storage: `SESSION_DIR` on a local disk, or S3-compatible object storage
+  (`S3_SESSION_STORAGE=true`, `AWS_S3_BUCKET`, `AWS_ENDPOINT_URL`). Cloud Run
+  has no persistent disk, so there it must be object storage, and the backend
+  must honour conditional writes (`If-None-Match` / `If-Match`); the gateway
+  checks at startup and refuses one that does not.
+- One owner per store: `flock` on disk, a renewed lease object on S3. Set
+  `LOCK_WAIT` (e.g. `2m`) for rolling deploys: the new revision answers
+  `/healthz`, waits for the lock and takes over once the old one has written
+  its sessions back and stopped. Without it a second copy refuses to start.
+  A copy that loses its S3 lease disconnects every session and exits.
+- `MAX_ACTIVE_SESSIONS` (default 10) caps connected Telegram clients; going
+  over it disconnects the least recently used one and keeps its session.
+- `report_issue` and telemetry are off in hosted mode: nothing about tenants
+  reaches the upstream maintainer's collector.
+
+Sketch of the entry once it can be enabled (values to confirm then):
+
+```hcl
+hosted_mcp_gateways = {
+  telegram = {
+    enabled = true
+    domain  = "telegram.mcp.dev.overslash.com"
+    image   = "angelmanuel/fast-mcp-telegram@sha256:<digest from the release>" # 0.47.1-overslash.1
+    env = {
+      HOSTED_MODE        = "true"
+      SESSION_DIR        = "/tmp/sessions"
+      S3_SESSION_STORAGE = "true"
+      AWS_S3_BUCKET      = "<bucket>"
+      AWS_ENDPOINT_URL   = "<S3-compatible endpoint>"
+      MAX_SESSIONS       = "200"
+      SESSION_IDLE_TTL   = "720h"
+      LOCK_WAIT          = "2m"
+    }
+    env_secrets = {
+      API_ID                = "<secret>"
+      API_HASH              = "<secret>"
+      AWS_ACCESS_KEY_ID     = "<secret>"
+      AWS_SECRET_ACCESS_KEY = "<secret>"
+    }
+  }
+}
+```
+
+The gateway key comes from the module (`key_env` → `GATEWAY_KEY`), as for
+WhatsApp. Self-hosted instances keep working unchanged: an upstream
+container still pairs on its own `/setup` page and never receives a gateway
+key, and the release tool is only called for tokens Overslash minted.
