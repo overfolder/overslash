@@ -31,6 +31,7 @@ mod approval_expiry_events;
 mod approval_token_leak;
 mod approvals_cascade;
 mod approvals_remember_keys;
+mod approvals_remember_literal;
 mod async_call;
 mod async_call_gated;
 mod async_worker;

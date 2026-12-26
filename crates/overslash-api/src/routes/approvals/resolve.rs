@@ -313,22 +313,36 @@ pub(super) async fn resolve_approval(
                 }
             }
 
+            // A key that is one of the requested keys word for word is that
+            // call's own value, not a pattern: an older client (or a direct
+            // API caller) sending the raw key for a recipient of `*` would
+            // otherwise store a wildcard over every recipient. The tiers are
+            // already escaped, so anything else is kept exactly as sent — a
+            // hand-typed `*@acme.com` stays a glob.
+            //
             // Duplicates would each write their own identical rule below.
             let mut seen = std::collections::HashSet::new();
             keys.iter()
-                .filter(|k| seen.insert(k.as_str()))
-                .cloned()
+                .map(|k| {
+                    if !tier_keys.contains(k.as_str()) && approval.permission_keys.contains(k) {
+                        overslash_core::permissions::literal_key(k)
+                    } else {
+                        k.clone()
+                    }
+                })
+                .filter(|k| seen.insert(k.clone()))
                 .collect()
         } else {
             // The fallback remembers the keys the approval was raised for, so
             // the sentinels are filtered out here. The all-sentinel case
             // already degraded to a plain allow above, so this cannot leave an
-            // empty list.
+            // empty list. Each is escaped so a glob character the agent sent is
+            // remembered as that character, not as a wildcard.
             approval
                 .permission_keys
                 .iter()
                 .filter(|k| !is_scope_error_key(k))
-                .cloned()
+                .map(|k| overslash_core::permissions::literal_key(k))
                 .collect()
         };
 

@@ -32,6 +32,7 @@
 	import { collapse, motionDuration } from '#lib/utils/motion.ts';
 	import { flip } from 'svelte/animate';
 	import { ttlRemaining } from '#lib/utils/time.ts';
+	import { displayKey } from '#lib/approvals/format.ts';
 	import { ownMcpUrlFor } from '#lib/env.ts';
 
 	// User identities are labelled by email, not by the IdP display name — see
@@ -827,9 +828,9 @@
 											     what an operator copies into a rule or greps the audit log for. -->
 											{#if r.description}
 												<div class="rule-desc">{r.description}</div>
-												<div class="rule-key mono">{r.action_pattern}</div>
+												<div class="rule-key mono" title={r.action_pattern}>{displayKey(r.action_pattern)}</div>
 											{:else}
-												<div class="rule-desc mono">{r.action_pattern}</div>
+												<div class="rule-desc mono" title={r.action_pattern}>{displayKey(r.action_pattern)}</div>
 											{/if}
 										</td>
 										<td>

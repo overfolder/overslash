@@ -108,7 +108,15 @@ pub(crate) async fn run(t: ApprovalTail<'_>) -> Result<Vec<Uuid>> {
             finalised
                 .remember_keys
                 .clone()
-                .unwrap_or_else(|| approval.permission_keys.clone())
+                .unwrap_or_else(|| {
+                    // Rows written before `/resolve` always stored the keys.
+                    // Escaped for the same reason it escapes its fallback.
+                    approval
+                        .permission_keys
+                        .iter()
+                        .map(|k| overslash_core::permissions::literal_key(k))
+                        .collect()
+                })
                 .into_iter()
                 .filter(|k| seen.insert(k.clone()))
                 .collect()

@@ -11,7 +11,7 @@
 	// way ExpiryControl marks its own.
 
 	import type { SuggestedTier } from '#lib/session.ts';
-	import { splitKeys } from '#lib/approvals/format.ts';
+	import { displayKey, splitKeys } from '#lib/approvals/format.ts';
 
 	let {
 		tiers,
@@ -35,7 +35,9 @@
 	// the approval is really about — an action derives one key per recipient.
 	const currentKeys = $derived(
 		splitKeys(
-			useCustomKey ? [customKey.trim() || 'service:action:arg'] : (tiers[selectedTier]?.keys ?? [])
+			useCustomKey
+				? [customKey.trim() || 'service:action:arg']
+				: (tiers[selectedTier]?.keys ?? []).map(displayKey)
 		)
 	);
 
@@ -78,7 +80,7 @@
 	{#if open}
 		<div class="aq-remember-pop" role="listbox" aria-label="Scope to remember">
 			{#each tiers as tier, i}
-				{@const split = splitKeys(tier.keys)}
+				{@const split = splitKeys(tier.keys.map(displayKey))}
 				<button
 					type="button"
 					role="option"

@@ -3,6 +3,7 @@
 	import { highlightJson } from '#lib/api.ts';
 	import { createResolution } from '#lib/approvals/resolution.svelte.ts';
 	import {
+		displayKey,
 		extractAgentName,
 		humanize,
 		resolutionToast,
@@ -219,7 +220,7 @@
 				<button
 					class="aq-iconbtn remember"
 					title={narrowestTier
-						? `Allow & remember · ${narrowestTier.description}\n${narrowestTier.keys.join('\n')}`
+						? `Allow & remember · ${narrowestTier.description}\n${narrowestTier.keys.map(displayKey).join('\n')}`
 						: 'No permission scope to remember — open the request to type one'}
 					aria-label="Allow and remember"
 					disabled={submitting || !narrowestTier}
