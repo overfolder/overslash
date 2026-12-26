@@ -79,6 +79,10 @@ x-overslash-mcp:
     # ── pairing (mutate session state; exempt from `not_paired` gate) ──
     - name: pairing_start
       risk: write
+      # One key for the pairing flow (`{instance}:pairing:*`), so approving
+      # and remembering `pairing_start` also covers `pairing_complete`, which
+      # has to run while the code on screen is still valid.
+      permission: pairing
       description: "Open a WhatsApp pair flow and return the first event (rotating QR payload, plus a phone-link code if {phone} is given)"
       # Both args are optional; a bare pairing_start legitimately shows an
       # empty summary (zero-output filters omit their field).
@@ -108,6 +112,7 @@ x-overslash-mcp:
 
     - name: pairing_complete
       risk: write
+      permission: pairing
       description: "Poll the in-progress pair flow; blocks up to {wait_seconds} for a terminal event"
       disclose:
         - label: Wait seconds

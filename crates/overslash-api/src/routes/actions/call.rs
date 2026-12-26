@@ -337,7 +337,7 @@ pub(super) async fn call_action_impl(
             &scope_meta.action_key,
         )
         .await;
-        PermissionKey::from_service_action(&scope_meta.service_key, &scope_meta.action_key, &scope)
+        PermissionKey::from_service_action(&scope_meta.service_key, scope_meta.key_action(), &scope)
     };
     // D42: per-table keys join (or, for the bare `:*` fallback, replace)
     // the scope_param keys; column keys ride separately as deny-screen.

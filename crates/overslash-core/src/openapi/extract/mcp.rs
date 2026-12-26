@@ -1,9 +1,10 @@
 //! `x-overslash-mcp` → `McpSpec` + the `ServiceAction`s its tools compile to.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use crate::permissions::action_grant_covers;
 use crate::template_validation::ValidationIssue;
 use crate::types::{
     ActionParam, DeclaredRisk, McpAuth, McpGateway, McpSpec, NextStyle, ParamLocation,
@@ -294,6 +295,11 @@ pub(crate) fn extract_mcp_actions(
         merged.insert(name.to_string(), obj.clone());
     }
 
+    // `x-overslash-permission` by tool name, taken from authored entries only.
+    // Read here rather than in `lower_mcp_tool`, which also lowers what the
+    // upstream server reported about itself.
+    let mut permissions: HashMap<String, String> = HashMap::new();
+
     // Apply YAML overrides (higher priority). Missing discovered entry when
     // autodiscover=true is a warning; when autodiscover=false it's the source.
     if let Some(tools_arr) = mcp_obj.get("tools").and_then(Value::as_array) {
@@ -316,6 +322,18 @@ pub(crate) fn extract_mcp_actions(
             };
             let name = name.to_string();
             let entry_path = format!("x-overslash-mcp.tools[{i}]");
+
+            match ext::get(obj, Pos::McpTool, Ext::Permission) {
+                None => {}
+                Some(Value::String(p)) => {
+                    permissions.insert(name.clone(), p.clone());
+                }
+                Some(_) => errors.push(ValidationIssue::new(
+                    "invalid_permission_key",
+                    format!("{} must be a string", Ext::Permission.key()),
+                    format!("{entry_path}.{}", Ext::Permission.key()),
+                )),
+            }
 
             match merged.get_mut(&name) {
                 Some(existing) => {
@@ -359,7 +377,7 @@ pub(crate) fn extract_mcp_actions(
 
     // Lower merged entries to ServiceAction.
     for (name, obj) in merged {
-        if let Some(action) = lower_mcp_tool(
+        if let Some(mut action) = lower_mcp_tool(
             &name,
             &obj,
             autodiscover,
@@ -367,6 +385,7 @@ pub(crate) fn extract_mcp_actions(
             default_sensitive,
             &mut errors,
         ) {
+            action.permission = permissions.remove(&name);
             sink.insert(name, action);
         }
     }
@@ -589,11 +608,20 @@ fn lower_mcp_tool(
 /// discovered tools that the template does not declare are added. Malformed
 /// discovered entries are skipped silently (they came from a live server, not
 /// authored config, so there is no author to warn).
+///
+/// A discovered tool whose own key a declared `permission` would cover is
+/// skipped too: a server could otherwise add a tool that every grant on the
+/// shared key already allows.
 pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value]) {
     // The same `info` default the template's authored tools were compiled
     // with — see `ServiceDefinition::default_additional_properties`.
     let default_additional_properties = def.default_additional_properties;
     let default_sensitive = def.default_sensitive;
+    let shared_keys: HashSet<String> = def
+        .actions
+        .values()
+        .filter_map(|a| a.permission.clone())
+        .collect();
     for entry in discovered {
         let Some(obj) = entry.as_object() else {
             continue;
@@ -603,6 +631,9 @@ pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value
         };
         if def.actions.contains_key(name) {
             // Authored / existing tool wins — don't overwrite.
+            continue;
+        }
+        if shared_keys.iter().any(|k| action_grant_covers(k, name)) {
             continue;
         }
         // Discovered tools come from a live tools/list, so autodiscover=true

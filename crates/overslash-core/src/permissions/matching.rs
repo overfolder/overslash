@@ -133,6 +133,14 @@ pub fn key_covers(pattern: &str, key: &str) -> bool {
     rule_matches(pattern, key)
 }
 
+/// Would a grant on the whole of `action` also cover calls to `other`?
+///
+/// Not the same as comparing names when `other` was not held to the action-key
+/// grammar: `pairing/x` and `pairing:x` both answer to a grant on `pairing`.
+pub(crate) fn action_grant_covers(action: &str, other: &str) -> bool {
+    key_covers(&format!("s:{action}:**"), &format!("s:{other}:*"))
+}
+
 /// Parse all permission key strings into structured `DerivedKey`s.
 pub fn derive_keys(permission_keys: &[String]) -> Vec<DerivedKey> {
     permission_keys

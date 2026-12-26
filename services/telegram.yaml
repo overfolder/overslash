@@ -93,6 +93,10 @@ x-overslash-mcp:
     # state, exempt from the gateway's `not_paired` gate) ──
     - name: pairing_start
       risk: write
+      # One key for the pairing flow (`{instance}:pairing:*`), so approving
+      # and remembering `pairing_start` also covers `pairing_complete`, which
+      # has to run while the code on screen is still valid.
+      permission: pairing
       description: "Start pairing this Telegram session: returns a tg://login code to show as a QR and scan in Telegram > Settings > Devices > Link Desktop Device"
       disclose:
         - label: Effect
@@ -104,6 +108,7 @@ x-overslash-mcp:
 
     - name: pairing_complete
       risk: write
+      permission: pairing
       description: "Wait up to {wait_seconds} for the pairing to change: a rotated code to show, success, password_required, timeout or error"
       disclose:
         - label: Wait seconds

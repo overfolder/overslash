@@ -47,6 +47,10 @@ pub(super) const MCP_TOOL_ALIASES: &[Alias] = &[
         canonical: "x-overslash-scope_param",
     },
     Alias {
+        alias: "permission",
+        canonical: "x-overslash-permission",
+    },
+    Alias {
         alias: "disclose",
         canonical: "x-overslash-disclose",
     },

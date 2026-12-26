@@ -182,7 +182,7 @@ pub(super) async fn validate_action_impl(
             &svc.action_key,
         )
         .await;
-        PermissionKey::from_service_action(&svc.service_key, &svc.action_key, &scope)
+        PermissionKey::from_service_action(&svc.service_key, svc.key_action(), &scope)
     };
     // Same order as `/call`: subaction keys first, then the D42 table keys.
     let perm_keys = match &subaction {

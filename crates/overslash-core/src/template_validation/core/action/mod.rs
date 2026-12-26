@@ -4,7 +4,7 @@ use crate::types::{ActionParam, DeclaredRisk, NextStyle, ServiceAction};
 
 use super::sql_policy::check_sql_policy;
 
-fn is_valid_action_key(s: &str) -> bool {
+pub(super) fn is_valid_action_key(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
         return false;

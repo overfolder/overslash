@@ -127,6 +127,7 @@ mod mcp_read_elicitation;
 mod mcp_replay;
 mod mcp_require_risk;
 mod mcp_roster;
+mod mcp_shared_permission;
 mod mcp_typed_errors;
 mod mcp_url_elicitation;
 mod metabase;
