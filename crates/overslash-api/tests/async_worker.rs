@@ -462,6 +462,81 @@ async fn a_job_releases_its_lease_when_shutdown_is_already_signalled() {
     assert_eq!(attempts_of(&pool, id).await, 0);
 }
 
+/// A cancel accepted while a job runs must survive the worker shutting down
+/// before its next heartbeat.
+///
+/// Regression test: the release put the row back to `pending` with
+/// `cancel_requested` still set, and nothing reads that flag at claim time — so
+/// another replica claimed the job and dialled the upstream again, for a call
+/// the user had already cancelled.
+#[tokio::test]
+async fn a_cancelled_job_is_finalized_not_requeued_at_shutdown() {
+    let pool = common::test_pool().await;
+    let (org_id, identity_id) = seed_identity(&pool).await;
+    let system = SystemScope::new_internal(pool.clone());
+
+    let id = queue_async(&pool, org_id, identity_id).await;
+    let claim = system
+        .claim_async_executions(overslash_api::services::async_executor::worker_id(), 60, 10)
+        .await
+        .unwrap()
+        .remove(0);
+
+    let row = system
+        .scope_for_org(org_id)
+        .request_execution_cancel(id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.status, "executing",
+        "a running job is only asked to stop"
+    );
+
+    // SIGTERM lands before the heartbeat that would have observed the cancel.
+    let (_tx, rx) = tokio::sync::watch::channel(true);
+    let state = common::make_app_state(pool.clone()).await;
+    overslash_api::services::async_executor::job::execute(
+        state,
+        pool.clone(),
+        claim,
+        rx,
+        overslash_api::services::async_executor::job::JobMode::Queued,
+    )
+    .await
+    .unwrap();
+
+    let reclaimed = system
+        .claim_async_executions("another-replica", 60, 10)
+        .await
+        .unwrap();
+    assert!(
+        reclaimed.is_empty(),
+        "a cancelled job must never be claimable again"
+    );
+    assert_eq!(status_of(&pool, id).await, "cancelled");
+
+    // The worker owes the terminal event too: the cancel endpoint stays silent
+    // for a running row. `emit` is fire-and-forget, so give it a moment.
+    let mut announced = 0;
+    for _ in 0..40 {
+        announced = sqlx::query_scalar!(
+            "SELECT payload FROM events WHERE org_id = $1 AND type = $2 ORDER BY id",
+            org_id,
+            "execution.cancelled",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .len();
+        if announced > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(announced, 1, "the cancellation must be announced once");
+}
+
 /// An approval-backed async execution notifies the approver, not just the
 /// requester.
 ///

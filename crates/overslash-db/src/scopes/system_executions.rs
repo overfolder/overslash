@@ -47,6 +47,7 @@ impl SystemScope {
     }
 
     /// Hand a claimed row back to the queue without charging an attempt.
+    /// `false` when a cancel is pending on it, or the lease is already gone.
     pub async fn release_async_execution(
         &self,
         id: uuid::Uuid,

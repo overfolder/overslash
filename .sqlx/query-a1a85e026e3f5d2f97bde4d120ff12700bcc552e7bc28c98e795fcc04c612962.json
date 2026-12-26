@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE executions\n            SET status = 'pending',\n                worker_id = NULL,\n                started_at = NULL,\n                lease_expires_at = NULL,\n                expires_at = GREATEST(expires_at, now() + make_interval(secs => $3))\n          WHERE id = $1 AND worker_id = $2 AND status = 'executing'\n            AND triggered_by IS DISTINCT FROM 'hybrid'\n            AND NOT cancel_requested",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a1a85e026e3f5d2f97bde4d120ff12700bcc552e7bc28c98e795fcc04c612962"
+}
