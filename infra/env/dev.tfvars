@@ -138,6 +138,13 @@ hosted_mcp_gateways = {
       # passes its own device_name.
       WHATSAPP_DEVICE_NAME = "Overslash"
     }
+    # On the gateway VM the media cache goes on the data disk, not in RAM.
+    vm_env = {
+      DATA_DIR = "/data"
+    }
+    # Where it runs: "cloudrun" → "vm_proxy" (DNS moves) → "vm" (container on
+    # the VM). Runbook: docs/runbooks/hosted-gateways.md, "Gateway VM".
+    placement = "cloudrun"
   }
   # Shared Telegram MCP gateway behind `services/telegram.yaml`: our fork of
   # fast-mcp-telegram in hosted mode (docs/runbooks/hosted-gateways.md,
@@ -162,7 +169,19 @@ hosted_mcp_gateways = {
       API_ID   = "overslash-dev-telegram-api-id"
       API_HASH = "overslash-dev-telegram-api-hash"
     }
+    vm_env = {
+      SESSION_DIR = "/data/sessions"
+    }
+    placement = "cloudrun"
   }
+}
+
+# The gateway VM (docs/design/gateway-vm-hosting.md): Shielded e2-small,
+# Caddy + Let's Encrypt on a static IP, gVisor per gateway. It takes no
+# traffic until a gateway above leaves `placement = "cloudrun"` and its
+# domain's DNS points at the `gateway_vm_ip` output.
+gateway_vm = {
+  enabled = true
 }
 
 # Use the prod oversla.sh shortener instead of spinning up a local one.

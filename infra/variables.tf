@@ -502,6 +502,15 @@ variable "template_vars" {
 # docs/runbooks/hosted-gateways.md. `false` is the rollback: public ingress
 # again, guarded by the gateway key alone.
 #
+# `placement` says where the gateway runs (docs/design/gateway-vm-hosting.md):
+# `cloudrun` (default), `vm_proxy` (the gateway VM's Caddy takes the domain
+# and forwards to Cloud Run, for moving DNS), or `vm` (the container runs on
+# the VM against the same store, and the Cloud Run service is removed). Both
+# VM placements need `gateway_vm.enabled`; `vm` also needs `database = true`,
+# whose advisory lock keeps a session from running in two places during the
+# move. `vm_env` is merged over `env` on the VM only (e.g. DATA_DIR on the
+# data disk instead of Cloud Run's in-memory /tmp).
+#
 # `database = true` gives the gateway its own database and user on the shared
 # gateway Cloud SQL instance (modules/cloud-sql-gateways) and injects the DSN
 # as `database_env`. The database follows `database`, not `enabled`: turning a
@@ -511,8 +520,16 @@ variable "hosted_mcp_gateways" {
   type = map(object({
     # On/off switch for the gateway service, its identity, key and API wiring.
     enabled = optional(bool, true)
-    # Cloud Run IAM in front of the gateway (API's service account only).
+    # Cloud Run IAM in front of the gateway (API's service account only). On
+    # the VM, the same check runs at its edge (idtoken-verify).
     require_iam = optional(bool, true)
+    # Where it runs: "cloudrun", "vm_proxy" or "vm" (see above).
+    placement = optional(string, "cloudrun")
+    # VM only: env merged over `env`, the container's memory cap, and the uid
+    # that owns its data directory (both images run as 1000).
+    vm_env       = optional(map(string), {})
+    vm_mem_limit = optional(string, "768m")
+    vm_data_uid  = optional(number, 1000)
     # Provision a database on the shared gateway instance (kept while off).
     database     = optional(bool, false)
     database_env = optional(string, "DATABASE_URL")
@@ -597,6 +614,50 @@ variable "hosted_mcp_gateways" {
   validation {
     condition     = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["telegram"].env, {})), "SESSION_IDLE_TTL")
     error_message = "hosted_mcp_gateways.telegram needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
+  }
+
+  validation {
+    condition     = alltrue([for g in values(var.hosted_mcp_gateways) : contains(["cloudrun", "vm_proxy", "vm"], g.placement)])
+    error_message = "hosted_mcp_gateways placement must be cloudrun, vm_proxy or vm."
+  }
+
+  validation {
+    condition     = alltrue([for g in values(var.hosted_mcp_gateways) : g.placement == "cloudrun" || var.gateway_vm.enabled])
+    error_message = "A hosted_mcp_gateways entry placed on the VM (vm_proxy, vm) needs gateway_vm.enabled = true."
+  }
+
+  # The move from Cloud Run is safe because both sides use one Postgres store
+  # and its advisory lock. A VM-local store would also mean pairing again.
+  validation {
+    condition     = alltrue([for g in values(var.hosted_mcp_gateways) : g.placement != "vm" || g.database])
+    error_message = "A hosted_mcp_gateways entry with placement = \"vm\" needs database = true (the shared gateway Postgres)."
+  }
+}
+
+# --- Gateway VM (docs/design/gateway-vm-hosting.md) ---
+#
+# One small Shielded VM that hosts the gateways placed on it
+# (`hosted_mcp_gateways.*.placement`): Caddy with Let's Encrypt on a static
+# IP, the Cloud Run IAM check at the edge, and each gateway in its own gVisor
+# container and bridge, with no route to the metadata server or any private
+# address but the gateway database. Runbook: docs/runbooks/hosted-gateways.md,
+# "Gateway VM".
+variable "gateway_vm" {
+  description = "The gateway VM. Off by default; gateways move onto it one by one through their `placement`."
+  type = object({
+    enabled           = optional(bool, false)
+    machine_type      = optional(string, "e2-small")
+    zone              = optional(string, "europe-west1-b")
+    data_disk_size_gb = optional(number, 20)
+    # gVisor, as on Cloud Run. `runc` is the escape hatch if a runtime
+    # misbehaves under it.
+    runtime = optional(string, "runsc")
+  })
+  default = {}
+
+  validation {
+    condition     = contains(["runsc", "runc"], var.gateway_vm.runtime)
+    error_message = "gateway_vm.runtime must be runsc or runc."
   }
 }
 
