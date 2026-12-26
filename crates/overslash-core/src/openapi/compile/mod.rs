@@ -461,6 +461,8 @@ fn parse_summary(raw: Option<&Value>, warnings: &mut Vec<ValidationIssue>) -> Op
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_permission;
+#[cfg(test)]
 mod tests_relaxed_args;
 #[cfg(test)]
 mod tests_sensitive;

@@ -188,6 +188,7 @@ pub(super) async fn resolve_request(
                 service_scope: Some(ServiceScope {
                     service_key: service_key.clone(),
                     action_key: String::new(),
+                    permission: None,
                     scope_param: Default::default(),
                     http_verb: Some(HttpVerb {
                         method: raw_method,
@@ -396,6 +397,7 @@ pub(super) async fn resolve_request(
                     service_scope: Some(ServiceScope {
                         service_key: service_key.clone(),
                         action_key: action_key.clone(),
+                        permission: action.permission.clone(),
                         scope_param: action.scope_param.clone(),
                         http_verb: None,
                     }),
@@ -469,6 +471,7 @@ pub(super) async fn resolve_request(
                     service_scope: Some(ServiceScope {
                         service_key: service_key.clone(),
                         action_key: perm_action_key,
+                        permission: None,
                         scope_param: action.scope_param.clone(),
                         http_verb: None,
                     }),
@@ -957,6 +960,7 @@ pub(super) async fn resolve_request(
                 service_scope: Some(ServiceScope {
                     service_key: service_key.clone(),
                     action_key: action_key.clone(),
+                    permission: None,
                     scope_param: action.scope_param.clone(),
                     http_verb: None,
                 }),

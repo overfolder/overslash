@@ -223,6 +223,7 @@ mod tests {
         ServiceScope {
             service_key: "metabase".into(),
             action_key: "run_native_query".into(),
+            permission: None,
             scope_param: Default::default(),
             http_verb: None,
         }
@@ -250,6 +251,7 @@ mod tests {
         let raw = ServiceScope {
             service_key: "http".into(),
             action_key: String::new(),
+            permission: None,
             scope_param: Default::default(),
             http_verb: Some(HttpVerb {
                 method: "POST".into(),
@@ -271,6 +273,7 @@ mod tests {
         let verb = ServiceScope {
             service_key: "github".into(),
             action_key: String::new(),
+            permission: None,
             scope_param: Default::default(),
             http_verb: Some(HttpVerb {
                 method: "GET".into(),

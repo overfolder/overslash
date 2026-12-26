@@ -71,6 +71,7 @@ pub enum Ext {
     // Operations, MCP tools, platform actions
     Risk,
     ScopeParam,
+    Permission,
     Disclose,
     Redact,
     TimeoutMs,
@@ -121,6 +122,7 @@ impl Ext {
             Ext::Sensitive => "x-overslash-sensitive",
             Ext::Risk => "x-overslash-risk",
             Ext::ScopeParam => "x-overslash-scope_param",
+            Ext::Permission => "x-overslash-permission",
             Ext::Disclose => "x-overslash-disclose",
             Ext::Redact => "x-overslash-redact",
             Ext::TimeoutMs => "x-overslash-timeout_ms",
@@ -184,6 +186,7 @@ pub(super) const ALL: &[Ext] = &[
     Ext::Sensitive,
     Ext::Risk,
     Ext::ScopeParam,
+    Ext::Permission,
     Ext::Disclose,
     Ext::Redact,
     Ext::TimeoutMs,
@@ -387,6 +390,11 @@ pub(super) const READS: &[(Ext, &[Pos])] = &[
             Pos::PlatformAction,
         ],
     ),
+    // mcp.rs, off *authored* tools only. Deliberately not `McpToolDiscovered`:
+    // a snapshot comes from the upstream server, which must not get to file its
+    // tools under a permission someone already granted. A platform action spells
+    // it as the plain key `permission`.
+    (Ext::Permission, &[Pos::McpTool]),
     // actions.rs:132 · mcp.rs:317. NOT on a platform action: `extract_platform_
     // action` never reads it, though OPERATION_ALIASES normalizes it there.
     (
@@ -592,7 +600,7 @@ mod tests {
     fn every_variant_is_in_all() {
         // `ALL` drives name resolution and did-you-mean suggestions, so a
         // variant missing from it is invisible to the lint.
-        assert_eq!(ALL.len(), 40, "ALL has drifted from the enum");
+        assert_eq!(ALL.len(), 41, "ALL has drifted from the enum");
         let mut keys: Vec<&str> = ALL.iter().map(|e| e.key()).collect();
         keys.sort_unstable();
         let before = keys.len();
@@ -652,6 +660,9 @@ mod tests {
             Pos::SecurityScheme(SchemeKind::ApiKey)
         ));
         assert!(!reads_at(Ext::Disclose, Pos::PlatformAction));
+        // An upstream's tool list never chooses its own permission key.
+        assert!(reads_at(Ext::Permission, Pos::McpTool));
+        assert!(!reads_at(Ext::Permission, Pos::McpToolDiscovered));
         assert!(!reads_at(Ext::WaitMode, Pos::PlatformAction));
         assert!(!reads_at(Ext::HandoffAfterMs, Pos::PlatformAction));
         assert!(reads_at(Ext::WaitMode, Pos::Operation));

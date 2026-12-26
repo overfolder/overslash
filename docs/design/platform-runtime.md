@@ -102,6 +102,10 @@ create_template →  action.permission = "manage_templates"
 for all three. An existing grant on that anchor covers all template actions
 without any migration.
 
+MCP tools have the same field, authored as `permission` / `x-overslash-permission`
+(SPEC §9), with extra validation because the tools behind it run on someone
+else's server.
+
 ## Privilege Escalation Mitigations
 
 The permission-chain walk (`permission_chain::walk`) is identical to HTTP and

@@ -119,9 +119,10 @@ pub struct ServiceAction {
     /// scope set granted at connect time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_scopes: Vec<String>,
-    /// Platform-runtime only. When set, overrides the action key used for
+    /// Platform and MCP runtimes. When set, overrides the action key used for
     /// permission key derivation, letting multiple actions share a single
-    /// permission anchor. E.g. `list_templates` and `get_template` both
+    /// permission anchor. On an MCP tool it is authored as
+    /// `x-overslash-permission` and never read from a discovered tool. E.g. `list_templates` and `get_template` both
     /// set `permission: manage_templates_own` so one `overslash:manage_templates_own:*`
     /// grant covers both without granting the broad action-key wildcard.
     #[serde(default, skip_serializing_if = "Option::is_none")]

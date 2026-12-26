@@ -499,10 +499,21 @@ pub(super) struct ServiceScope {
     pub(super) service_key: String,
     /// Empty string for the Service + HTTP verb shape (then `http_verb` is `Some`).
     pub(super) action_key: String,
+    /// The `permission` an MCP tool shares with others: stands in for
+    /// `action_key` in permission keys, while tags and the approval detail go
+    /// on naming the tool that was called.
+    pub(super) permission: Option<String>,
     pub(super) scope_param: ScopeParams,
     /// Service + HTTP verb (SPEC §8) — when `Some`, permission keys derive as
     /// `{service_key}:{METHOD}:{path}` instead of `{service_key}:{action_key}:{arg}`.
     pub(super) http_verb: Option<HttpVerb>,
+}
+
+impl ServiceScope {
+    /// The `{action}` segment of this call's permission keys.
+    pub(super) fn key_action(&self) -> &str {
+        self.permission.as_deref().unwrap_or(&self.action_key)
+    }
 }
 
 #[derive(Clone)]
