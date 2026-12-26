@@ -28,7 +28,7 @@ maintenance window.
 - **Extensions.** `pgaudit` and `vector` (pgvector, migration 037) both ship for 18 on Cloud
   SQL. Their catalog versions are not bumped by the upgrade; see *After* below.
 - **sqlx migrations.** The full test suite (`make test`, every migration from 001 up) runs
-  on `pgvector/pgvector:pg18`, which is now what `make local-db` uses (CI: see below).
+  on `pgvector/pgvector:pg18`, which is now what CI and `make local-db` use.
 - **`bi` role / BigQuery federation (prod).** The role is plain `CREATE ROLE … LOGIN` plus
   column `GRANT SELECT`s (`overslash_db::bi`), nothing version-specific. The federation goes
   over Cloud SQL's managed path, which supports 18. Smoke-tested after the prod apply.
@@ -170,7 +170,7 @@ it deliberately. Prefer fixing forward.
 
 ## Local development
 
-`make local-db` runs `pgvector/pgvector:pg18`, and so should the four `services.postgres.image` entries in `.github/workflows/ci.yml` (a separate change: pushing workflow files needs a token with `workflows` scope). Postgres 18 images keep data under
+`make local-db` and CI run `pgvector/pgvector:pg18`. Postgres 18 images keep data under
 `/var/lib/postgresql/18/docker`, so `docker/docker-compose.dev.yml` mounts a new `pgdata18`
 volume at `/var/lib/postgresql`. Your old pg16 data stays in the `<project>_pgdata` volume;
 remove it by hand when you no longer need it. `docker/docker-compose.prod.yml` (self-hosting)
