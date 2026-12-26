@@ -13,7 +13,9 @@
 //! platform carries an explicit `runtime: "platform"`, MCP carries `tool`, and
 //! anything else is HTTP.
 
-use crate::services::action_caller::{StoredCallRequest, StoredMcpCall, StoredPlatformCall};
+use crate::services::action_caller::{
+    StoredCallRequest, StoredHttpDelivery, StoredMcpCall, StoredPlatformCall,
+};
 use crate::services::call_timeout::CallTimeout;
 
 use super::dto::{CallRequest, ResolvedMeta};
@@ -43,6 +45,11 @@ pub(super) fn build(
         })
         .ok();
     }
+    // `deliver: "url"` travels with the payload so the later dial mints a URL
+    // instead of handing back the raw result. Only the decision and what the
+    // mint needs are stored — never a URL, which is minted at replay time so
+    // its lifetime does not run out while the approval waits for a person.
+    let deliver_url = req.deliver.is_some_and(super::dto::Delivery::is_url);
     if let Some(target) = meta.mcp_target.as_ref() {
         return serde_json::to_value(StoredMcpCall {
             url: target.url.clone(),
@@ -55,6 +62,9 @@ pub(super) fn build(
             service_instance_id: meta.instance_id,
             service_key: meta.service_scope.as_ref().map(|s| s.service_key.clone()),
             action_key: req.action.clone(),
+            // `check_deliverable` has already refused an action with no
+            // download block, so `deliver_url` implies `Some` here.
+            deliver: meta.download.clone().filter(|_| deliver_url).map(Box::new),
         })
         .ok();
     }
@@ -68,7 +78,7 @@ pub(super) fn build(
     } else {
         (None, None)
     };
-    serde_json::to_value(StoredCallRequest::new(
+    let mut stored = StoredCallRequest::new(
         action_req.clone(),
         req.filter.clone(),
         req.prefer_stream.unwrap_or(false),
@@ -77,8 +87,13 @@ pub(super) fn build(
         Some(call_timeout.ms()),
         stored_pagination(meta, req),
         meta.action_success.clone(),
-    ))
-    .ok()
+    );
+    stored.deliver = deliver_url.then(|| StoredHttpDelivery {
+        service_key: meta.service_scope.as_ref().map(|s| s.service_key.clone()),
+        action_key: req.action.clone(),
+        instance_id: meta.instance_id,
+    });
+    serde_json::to_value(stored).ok()
 }
 
 /// Carry the pagination declaration and the arguments this call went out with
@@ -198,5 +213,32 @@ mod tests {
         });
         let parsed: StoredCallRequest = serde_json::from_value(legacy).unwrap();
         assert!(parsed.pagination.is_none());
+    }
+
+    /// Approvals pending when this shipped carry no `deliver` key. They must
+    /// still parse, and as "not asked for", so they replay as they did.
+    #[test]
+    fn rows_from_before_deliver_was_stored_replay_without_it() {
+        use crate::services::action_caller::ReplayPayload;
+
+        let http = serde_json::json!({
+            "action": {"method": "GET", "url": "https://x.test/f", "headers": {}},
+            "prefer_stream": false
+        });
+        let ReplayPayload::Http(stored) = ReplayPayload::from_stored(&http).unwrap() else {
+            panic!("http shape");
+        };
+        assert!(stored.deliver.is_none());
+
+        let mcp = serde_json::json!({
+            "url": "https://mcp.test/mcp",
+            "auth": {"kind": "none"},
+            "tool": "download_media",
+            "arguments": {}
+        });
+        let ReplayPayload::Mcp(call) = ReplayPayload::from_stored(&mcp).unwrap() else {
+            panic!("mcp shape");
+        };
+        assert!(call.deliver.is_none());
     }
 }

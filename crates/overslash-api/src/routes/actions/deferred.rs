@@ -31,6 +31,110 @@ use super::*;
 // `/v1/actions/validate` and `/v1/actions/call` can share it, closing the
 // divergence where the dry-run green-lit shapes the real call refused.
 
+/// Who and what an MCP-runtime mint is for. A struct for the reason
+/// [`crate::services::deferred_download::Mint`] is one: adjacent `&str`s and
+/// `Option<&str>`s swap silently at a call site.
+pub(crate) struct McpMint<'a> {
+    pub(crate) org_id: uuid::Uuid,
+    pub(crate) identity_id: uuid::Uuid,
+    pub(crate) mcp_url: &'a str,
+    pub(crate) mcp_auth: &'a overslash_core::types::McpAuth,
+    pub(crate) tool: &'a str,
+    pub(crate) service_key: Option<&'a str>,
+    pub(crate) action_key: Option<&'a str>,
+}
+
+/// Refuse a `deliver: "url"` the mint could never honour, before anything runs.
+///
+/// Every check here is static — it reads the resolved action, not a result —
+/// so it can run above the permission gate. That matters since `deliver`
+/// travels with an approval: without it, a person would approve a call that
+/// then fails at replay for a reason the agent could have been told up front.
+/// The mint paths keep their own copies of these checks; this one only moves
+/// the answer earlier.
+pub(super) fn check_deliverable(
+    meta: &ResolvedMeta,
+    action_req: &ActionRequest,
+    action_key: Option<&str>,
+) -> Result<(), AppError> {
+    use overslash_core::types::{DownloadAuth, McpAuth};
+
+    if meta.platform_target.is_some() {
+        // Platform actions answer from our own database; there is no object
+        // to defer, and the inline path has never minted for them.
+        return Ok(());
+    }
+    if let Some(target) = meta.mcp_target.as_ref() {
+        let Some(spec) = meta.download.as_ref() else {
+            return Err(AppError::BadRequest(format!(
+                "action `{}` does not declare x-overslash-download, so deliver: \"url\" \
+                 has no object to point at; call it without `deliver` and read the result",
+                action_key.unwrap_or("<unknown>")
+            )));
+        };
+        if matches!(target.auth, McpAuth::OAuth { .. }) && spec.auth == DownloadAuth::Inherit {
+            return Err(AppError::BadRequest(
+                "deliver: \"url\" is not supported for OAuth-authenticated MCP services yet; \
+                 the deferred fetch cannot re-mint an OAuth bearer"
+                    .into(),
+            ));
+        }
+        return Ok(());
+    }
+    if meta.oauth_injected {
+        return Err(AppError::BadRequest(
+            "deliver: \"url\" is not supported for OAuth-authenticated services yet; \
+             the deferred fetch cannot re-mint an OAuth token"
+                .into(),
+        ));
+    }
+    crate::services::deferred_download::reject_inline_credentials(action_req)
+}
+
+/// Mint the capability URL for a stored HTTP call that asked for
+/// `deliver: "url"`. The replay twin of [`mint_http_descriptor`].
+///
+/// The stored request is the credential-free one the inline mint would have
+/// written, so the token row is the same either way; the guards are re-run
+/// because a row is data, and data is not where a credential check belongs.
+pub(crate) async fn mint_stored_http(
+    state: &AppState,
+    ext: &axum::http::Extensions,
+    org_id: uuid::Uuid,
+    identity_id: uuid::Uuid,
+    stored: &crate::services::action_caller::StoredCallRequest,
+    delivery: &crate::services::action_caller::StoredHttpDelivery,
+) -> Result<crate::services::deferred_download::Descriptor, AppError> {
+    // `service_key` is only recorded for a call that resolved a live OAuth
+    // header — and those cannot be delivered by URL (see `check_deliverable`).
+    if stored.service_key.is_some() {
+        return Err(AppError::BadRequest(
+            "deliver: \"url\" is not supported for OAuth-authenticated services yet; \
+             the deferred fetch cannot re-mint an OAuth token"
+                .into(),
+        ));
+    }
+    crate::services::deferred_download::reject_inline_credentials(&stored.action)?;
+    crate::services::deferred_download::mint(
+        state,
+        ext,
+        crate::services::deferred_download::Mint {
+            org_id,
+            identity_id,
+            service_instance_id: delivery.instance_id,
+            service_key: delivery.service_key.as_deref(),
+            action_key: delivery.action_key.as_deref(),
+            request: Some(stored.action.clone()),
+            call_result_id: None,
+            mime: None,
+            size_bytes: None,
+            filename: None,
+            expires_at_ceiling: None,
+        },
+    )
+    .await
+}
+
 /// Replace a tool result's body with a download descriptor, in place.
 ///
 /// The tool already ran and returned a descriptor pointing at the bytes; this
@@ -51,14 +155,17 @@ pub(super) async fn swap_in_mcp_download(
     let descriptor = mint_mcp_download(
         state,
         ext,
-        org_id,
-        identity_id,
-        target,
+        McpMint {
+            org_id,
+            identity_id,
+            mcp_url: &target.url,
+            mcp_auth: &target.auth,
+            tool: &target.tool,
+            service_key: req.service.as_deref(),
+            action_key: req.action.as_deref(),
+        },
         meta.download.as_ref(),
         result,
-        req.service.as_deref(),
-        req.action.as_deref(),
-        std::time::Duration::from_millis(state.config.filter_timeout_ms),
     )
     .await?;
     result.body = serde_json::to_string(&descriptor).unwrap_or_default();
@@ -82,20 +189,29 @@ pub(super) async fn swap_in_mcp_download(
 /// instance's bearer to it. Requiring the object to live on the same origin
 /// that served the tool call closes that off completely, and costs nothing:
 /// "the bytes are on the host you just talked to" is the actual contract.
-#[allow(clippy::too_many_arguments)]
-async fn mint_mcp_download(
+///
+/// Shared by the inline call and the approval replay
+/// (`stored_call::run_mcp`), so a gated download gets the same same-origin
+/// check and the same credential rules as an ungated one.
+pub(crate) async fn mint_mcp_download(
     state: &AppState,
     ext: &axum::http::Extensions,
-    org_id: uuid::Uuid,
-    identity_id: uuid::Uuid,
-    mcp_target: &McpTarget,
+    m: McpMint<'_>,
     spec: Option<&overslash_core::types::DownloadSpec>,
     result: &overslash_core::types::ActionResult,
-    service_key: Option<&str>,
-    action_key: Option<&str>,
-    filter_timeout: std::time::Duration,
 ) -> Result<crate::services::deferred_download::Descriptor, AppError> {
     use overslash_core::types::{DownloadAuth, McpAuth};
+
+    let McpMint {
+        org_id,
+        identity_id,
+        mcp_url,
+        mcp_auth,
+        tool,
+        service_key,
+        action_key,
+    } = m;
+    let filter_timeout = std::time::Duration::from_millis(state.config.filter_timeout_ms);
 
     let Some(spec) = spec else {
         return Err(AppError::BadRequest(format!(
@@ -120,14 +236,13 @@ async fn mint_mcp_download(
     let Some(raw_url) = picked.url.clone() else {
         return Err(AppError::BadGateway(format!(
             "tool `{}` returned no value for the declared download url filter (`{}`)",
-            mcp_target.tool, spec.url
+            tool, spec.url
         )));
     };
 
-    let url =
-        crate::services::deferred_download::resolve_same_origin(&mcp_target.url, raw_url.trim())?;
+    let url = crate::services::deferred_download::resolve_same_origin(mcp_url, raw_url.trim())?;
 
-    let bearer = match (&mcp_target.auth, spec.auth) {
+    let bearer = match (mcp_auth, spec.auth) {
         (_, DownloadAuth::None) => None,
         (auth @ McpAuth::Bearer { .. }, DownloadAuth::Inherit) => {
             crate::services::deferred_download::McpBearerRef::from_auth(auth)?

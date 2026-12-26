@@ -92,6 +92,31 @@ pub struct StoredCallRequest {
     /// `pagination` is: replay has a URL, not an action to look it up on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub success: Option<String>,
+    /// The caller asked for `deliver: "url"`. `Some` makes the replay mint a
+    /// capability URL for `action` instead of dialling it, exactly as the
+    /// inline call would have. See [`StoredHttpDelivery`].
+    ///
+    /// `None` on rows written before the field existed, which replay buffered
+    /// as they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<StoredHttpDelivery>,
+}
+
+/// `deliver: "url"` kept with a gated HTTP call.
+///
+/// The URL itself is never stored: it is minted when the call is replayed, so
+/// its lifetime starts when a person has said yes rather than when the agent
+/// asked. What is stored is what the token row describes the fetch with —
+/// fields `StoredCallRequest` only records for OAuth calls, and OAuth calls
+/// cannot be delivered by URL at all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredHttpDelivery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<Uuid>,
 }
 
 impl StoredCallRequest {
@@ -115,6 +140,7 @@ impl StoredCallRequest {
             timeout_ms,
             pagination,
             success,
+            deliver: None,
         }
     }
 
@@ -138,6 +164,7 @@ impl StoredCallRequest {
             // no `next`, exactly as it did when it was written.
             pagination: None,
             success: None,
+            deliver: None,
         })
     }
 }
@@ -176,6 +203,17 @@ pub struct StoredMcpCall {
     pub service_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_key: Option<String>,
+    /// The caller asked for `deliver: "url"`, and this is the action's
+    /// `x-overslash-download` block naming the object in the tool's result.
+    ///
+    /// Carried for the reason `upload` is: replay has a tool name, not an
+    /// action to look the declaration back up on. The replay runs the tool,
+    /// then mints from its result — at replay time, so the URL's lifetime is
+    /// not spent waiting for the approval. `None` on rows written before the
+    /// field existed, which replay the raw result as they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Boxed only to keep `ReplayPayload`'s variants close in size.
+    pub deliver: Option<Box<overslash_core::types::DownloadSpec>>,
 }
 
 /// Replay payload for a platform-runtime approval. Stored on
@@ -725,9 +763,9 @@ pub async fn call_action_request(
 /// the JSON body — so `IntoResponse` never runs and no hint of any wording is
 /// rendered on this path. `false` is the honest value rather than a live one:
 /// replay forces `prefer_stream: false` (the reviewer's connection is not the
-/// original caller's), and `deliver` is not sendable on a replay either, since
-/// `call_approval` takes no request body. If this path ever grows a hint, it
-/// needs its own wording — neither recovery is reachable from here.
+/// original caller's), and a stored `deliver: "url"` never reaches this
+/// function — `stored_call::run_http` mints for it instead of dialling. If this
+/// path ever grows a hint, it needs its own wording.
 fn map_call_error(e: http_caller::CallError, timeout: CallTimeout) -> AppError {
     let offer_prefer_stream = false;
     match e {
@@ -741,11 +779,10 @@ fn map_call_error(e: http_caller::CallError, timeout: CallTimeout) -> AppError {
             content_type,
             limit_bytes,
             offer_prefer_stream,
-            // The replay path has no minted URL to offer either. Minting needs
-            // the resolved `HttpDeferred` context the inline handler builds,
-            // and a gated `deliver: "url"` already hits the buffered cap here
-            // for the same reason (SPEC "Deferred downloads"). Tracked, not
-            // fixed. Like `offer_prefer_stream`, nothing reads this: replay
+            // No URL is offered for an oversized replay. A gated call that
+            // asked for `deliver: "url"` is minted in `stored_call::run_http`
+            // and never dials, so only a caller that did not ask for one gets
+            // here. Like `offer_prefer_stream`, nothing reads this: replay
             // renders through `Display`, never `IntoResponse`.
             download_url: None,
             expires_at: None,

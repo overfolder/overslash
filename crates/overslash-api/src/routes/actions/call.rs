@@ -493,6 +493,13 @@ pub(super) async fn call_action_impl(
     )
     .map_err(|e| AppError::BadRequest(e.to_string()))?;
 
+    // `deliver: "url"` travels with an approval and is minted at replay, so a
+    // call the mint could never honour is refused here, above the gate —
+    // not after a person has approved it. See `deferred::check_deliverable`.
+    if deliver_url {
+        deferred::check_deliverable(&meta, &action_req, req.action.as_deref())?;
+    }
+
     // Resolved *before* the gate on purpose: a call that gets gated stores
     // this budget on the approval, so the eventual replay honours what the
     // caller asked for instead of falling back to a deployment default.

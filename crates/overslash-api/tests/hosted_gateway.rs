@@ -219,6 +219,14 @@ fn iam_audience_of(header: &str) -> String {
 /// [`start_hosting`], with the gateway behind Cloud Run IAM when
 /// `metadata` (a metadata server's base URL) is given.
 async fn start_hosting_with(stub: SocketAddr, metadata: Option<String>) -> Api {
+    let api = start_hosting_ungranted(stub, metadata).await;
+    api.allow("whatsapp:**").await;
+    api
+}
+
+/// [`start_hosting_with`] without the `whatsapp:**` rule, so the agent's
+/// sensitive reads (`download_media`) wait for an approval.
+async fn start_hosting_ungranted(stub: SocketAddr, metadata: Option<String>) -> Api {
     let pool = common::test_pool().await;
     let vars = overslash_core::template_vars::Vars::from_pairs([(
         "WHATSAPP_MCP_URL",
@@ -242,16 +250,14 @@ async fn start_hosting_with(stub: SocketAddr, metadata: Option<String>) -> Api {
         .await;
     let (_org, agent_ident, agent_key, admin_key) =
         common::bootstrap_org_identity(&base, &client).await;
-    let api = Api {
+    Api {
         pool,
         base,
         client,
         agent_key,
         admin_key,
         agent_ident: json!(agent_ident),
-    };
-    api.allow("whatsapp:**").await;
-    api
+    }
 }
 
 impl Api {
@@ -1194,5 +1200,114 @@ async fn iam_on_without_a_token_fails_before_sending() {
             .iter()
             .all(|s| s.tool.as_deref() != Some("list_chats")),
         "the call never reached the gateway"
+    );
+}
+
+/// File a gated `download_media`, approve it, and replay it the way the agent
+/// does after an in-client approval: `POST /v1/approvals/{id}/call`. Returns
+/// the replayed execution.
+async fn approve_and_replay_download(api: &Api, deliver: Option<&str>) -> Value {
+    let mut body = json!({
+        "service": "whatsapp",
+        "action": "download_media",
+        "params": { "chat_jid": "34600@s.whatsapp.net", "message_id": "M1" },
+    });
+    if let Some(d) = deliver {
+        body["deliver"] = json!(d);
+    }
+    let resp = api
+        .client
+        .post(format!("{}/v1/actions/call", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 202, "gated: {:?}", resp.text().await);
+    let pending: Value = resp.json().await.unwrap();
+    let id = pending["approval_id"].as_str().unwrap().to_string();
+
+    let resp = api
+        .client
+        .post(format!("{}/v1/approvals/{id}/resolve", api.base))
+        .header("Authorization", format!("Bearer {}", api.admin_key))
+        .json(&json!({ "resolution": "allow" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "resolve: {:?}", resp.text().await);
+
+    let resp = api
+        .client
+        .post(format!("{}/v1/approvals/{id}/call", api.base))
+        .header("Authorization", format!("Bearer {}", api.agent_key))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["execution"]["status"], "executed", "{body}");
+    body["execution"].clone()
+}
+
+/// A one-time approval of a download used to be a dead end: the replay
+/// dropped `deliver: "url"` and handed back the gateway's internal
+/// `/media/<sha>` path. The URL is now minted at replay, and its fetch goes
+/// through the same same-origin, platform-key and Cloud Run IAM rules as an
+/// ungated call's.
+#[tokio::test]
+async fn approved_download_media_returns_a_url_that_fetches_through_iam() {
+    let (stub, sink) = start_stub().await;
+    let (metadata, _) = fake_metadata().await;
+    let api = start_hosting_ungranted(stub, Some(metadata)).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+
+    let execution = approve_and_replay_download(&api, Some("url")).await;
+    let result: Value =
+        serde_json::from_str(execution["result"]["body"].as_str().unwrap()).unwrap();
+    let url = result["download_url"].as_str().expect("download_url");
+    assert!(url.starts_with(&api.base), "ours: {url}");
+    assert_eq!(result["mime"], "image/png");
+    assert!(result.get("media_path").is_none(), "{result}");
+    let token = bearer_of(sink.lock().unwrap().last().unwrap()).to_string();
+
+    let file = api.client.get(url).send().await.unwrap();
+    assert_eq!(file.status(), 200);
+    assert_eq!(file.bytes().await.unwrap().as_ref(), b"png");
+
+    let seen = sink.lock().unwrap().clone();
+    let fetch = seen.last().unwrap();
+    assert_eq!(fetch.path, "/media");
+    assert_eq!(
+        fetch.authorization.as_deref(),
+        Some(&*format!("Bearer {token}"))
+    );
+    assert_eq!(fetch.gateway_key.as_deref(), Some(PLATFORM_KEY));
+    assert_eq!(
+        iam_audience_of(fetch.iam.as_deref().expect("token")),
+        AUDIENCE
+    );
+}
+
+/// Without `deliver`, the approved replay still hands back the raw result.
+#[tokio::test]
+async fn approved_download_media_without_deliver_returns_the_raw_result() {
+    let (stub, sink) = start_stub().await;
+    let api = start_hosting_ungranted(stub, None).await;
+    let resp = api
+        .create(json!({ "name": "whatsapp", "template_key": "whatsapp" }))
+        .await;
+    assert_eq!(resp.status(), 200, "create: {:?}", resp.text().await);
+
+    let execution = approve_and_replay_download(&api, None).await;
+    let body = execution["result"]["body"].as_str().unwrap();
+    assert!(body.contains(&format!("/media/{MEDIA_SHA}")), "{body}");
+    assert!(!body.contains("download_url"), "{body}");
+    assert!(
+        sink.lock().unwrap().iter().all(|s| s.path != "/media"),
+        "nothing fetched the media"
     );
 }
