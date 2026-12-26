@@ -65,7 +65,7 @@ resource "google_project_service" "pubsub" {
 #
 # Without use_private_vpc the VPC exists only for the gateway database: no
 # connector (the gateways use Direct VPC egress), and the API's instance keeps
-# its public IP.
+# its public IP next to a private one on this VPC.
 module "networking" {
   count = local.vpc_enabled ? 1 : 0
 
@@ -100,7 +100,7 @@ module "project_guardrails" {
   project_id = var.project_id
 
   vpc_connector_enabled              = var.use_private_vpc
-  restrict_sql_public_ip             = var.use_private_vpc
+  restrict_sql_public_ip             = !local.cloud_sql_public_ip
   allow_service_account_key_creation = var.allow_service_account_key_creation
 
   depends_on = [google_project_service.apis]
@@ -205,8 +205,11 @@ module "cloud_sql" {
   disk_size_gb = var.cloud_sql_disk_size_gb
   zone         = var.cloud_sql_zone
 
-  use_private_vpc    = var.use_private_vpc
-  private_network_id = var.use_private_vpc ? module.networking[0].vpc_id : ""
+  # A private IP wherever the deployment has a VPC: always in prod, and in
+  # dev since the gateway database brought one.
+  private_network_id = local.vpc_enabled ? module.networking[0].vpc_id : ""
+  public_ip          = local.cloud_sql_public_ip
+  clients_on_vpc     = var.use_private_vpc
 
   db_password = module.secret_manager.db_password_value
 

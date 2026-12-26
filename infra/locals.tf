@@ -16,4 +16,8 @@ locals {
   # The gateway database is private-IP only, so it brings the VPC with it even
   # where the API runs without one (dev).
   vpc_enabled = var.use_private_vpc || local.gateway_db_enabled
+
+  # Unset follows the networking mode: public in Auth Proxy mode, none in
+  # private VPC mode.
+  cloud_sql_public_ip = var.cloud_sql_public_ip != null ? var.cloud_sql_public_ip : !var.use_private_vpc
 }
