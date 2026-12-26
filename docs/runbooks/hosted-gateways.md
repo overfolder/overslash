@@ -370,3 +370,96 @@ The gateway key comes from the module (`key_env` → `GATEWAY_KEY`), as for
 WhatsApp. Self-hosted instances keep working unchanged: an upstream
 container still pairs on its own `/setup` page and never receives a gateway
 key, and the release tool is only called for tokens Overslash minted.
+
+## Gateway VM
+
+Design: [docs/design/gateway-vm-hosting.md](../design/gateway-vm-hosting.md).
+The gateways can run on one Shielded GCE VM (`overslash-{env}-gateways`)
+instead of Cloud Run, on the same Postgres store, behind the same hostnames
+and the same ID token check. The API does not change.
+
+- `gateway_vm = { enabled = true }` creates the VM (`e2-small`, Ubuntu 24.04,
+  static IP, data disk with daily snapshots, IAP-only SSH). It takes no
+  traffic by itself. Output: `gateway_vm_ip`.
+- Each `hosted_mcp_gateways` entry gets `placement`: `cloudrun` (default),
+  `vm_proxy` (the VM's Caddy serves the domain and forwards to Cloud Run),
+  or `vm` (the container runs on the VM, and its Cloud Run service is
+  removed). `vm` needs `database = true`.
+- `vm_env` is merged over `env` on the VM only. In dev: WhatsApp
+  `DATA_DIR=/data` (media on the data disk) and Telegram
+  `SESSION_DIR=/data/sessions`. `vm_mem_limit` (default `768m`) caps the
+  container.
+- With `require_iam`, Caddy refuses any request without the API's Google ID
+  token for `https://<domain>` (`idtoken-verify`), exactly as Cloud Run IAM
+  does: `401` without a token, `403` for a wrong one.
+
+### On the VM
+
+```bash
+gcloud compute ssh overslash-dev-gateways --zone=europe-west1-b --project=overslash-dev --tunnel-through-iap
+sudo journalctl -u ovs-deploy -n 50          # the convergence loop
+sudo ovs-compose ps                          # caddy, idtoken-verify, gateways placed `vm`
+sudo ovs-compose logs -f telegram
+sudo iptables -S OVS-FWD                     # the container firewall
+sudo ovs-deploy --force                      # re-read secrets now (after a rotation)
+```
+
+Stop `ovs-deploy.timer` before any manual change meant to last: the next run
+converges back within a minute.
+
+### Stage 0: the VM, nothing on it (dev.tfvars as merged)
+
+1. `make tofu-plan ENV=dev`. Expect 11 to add (VM, service account, two
+   roles, mirror reader, IP, two firewalls, disk, snapshot policy and its
+   attachment), and nothing else.
+2. `make tofu-apply ENV=dev`. Wait about 3 minutes for the first boot
+   (packages, gVisor, Ops Agent).
+3. On the VM: `sudo systemctl status ovs-firewall ovs-deploy.timer` are both
+   active, `sudo iptables -S OVS-FWD` shows the drops, `docker info | grep -i
+   runtimes` lists `runsc`.
+
+### Moving one gateway (Telegram first, then WhatsApp)
+
+1. **`placement = "vm_proxy"`, apply.** Caddy now has a site for the domain
+   that forwards to Cloud Run. Nothing has moved yet.
+2. **DNS.** At the registrar, lower the record's TTL, then replace
+   `<gateway>.mcp.dev CNAME ghs.googlehosted.com` with
+   `A <gateway_vm_ip>`. Once it resolves to the VM, give Caddy a retry:
+   `sudo ovs-compose restart caddy` (its first ACME attempts failed while
+   DNS pointed at Google). Check:
+
+   ```bash
+   URL=https://telegram.mcp.dev.overslash.com
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST $URL/mcp     # 401 from Caddy (no token)
+   curl -sI $URL/mcp | grep -i '^via'                            # "1.1 Caddy"
+   ```
+
+   Then use the gateway through Overslash (`pairing_status` / `list_chats`).
+   The call goes API → VM → Cloud Run. Wait for the old TTL to pass,
+   and a few minutes more for the API's idle pooled connections to Cloud Run's
+   front end to close.
+3. **`placement = "vm"`, apply.** That apply removes the Cloud Run service,
+   its domain mapping and invoker grant, and grants the VM that gateway's
+   secrets. Within a minute the container starts, waits on the store's
+   lock until Cloud Run's instance is gone, then reconnects every session.
+   Check `sudo ovs-compose logs telegram` (sessions started, no
+   `instance_lock_wait` left), then that a paired instance still answers
+   without a new QR, and that a message sent to it arrives.
+
+### Rollback
+
+- **From `vm` to `vm_proxy`:** first, on the VM, run
+  `sudo systemctl stop ovs-deploy.timer && sudo ovs-compose stop <gateway>`,
+  so the new Cloud Run revision can take the lock. Then set
+  `placement = "vm_proxy"`, apply (this recreates the Cloud Run service), and
+  `sudo systemctl start ovs-deploy.timer` (in `vm_proxy` the loop removes the
+  stopped container). The VM keeps the traffic and proxies it to Cloud Run.
+- **From `vm_proxy` to `cloudrun`:** put the CNAME back first and wait out the
+  TTL and the domain mapping's certificate. Then set
+  `placement = "cloudrun"` and apply.
+
+### Cutting the VM out
+
+`placement = "cloudrun"` on every entry (rollback above), then
+`gateway_vm.enabled = false`. The VM, its disk and IP go. The snapshots stay
+(`KEEP_AUTO_SNAPSHOTS`).

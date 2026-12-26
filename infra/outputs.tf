@@ -67,3 +67,8 @@ output "image_scan_service_account" {
   description = "Read-only service account of the scheduled image check."
   value       = module.image_scanning.service_account_email
 }
+
+output "gateway_vm_ip" {
+  description = "Static IP of the gateway VM: the A record of every gateway domain placed on it (vm_proxy, vm). Empty when the VM is off."
+  value       = local.gateway_vm_enabled ? module.gateway_vm[0].ip : ""
+}

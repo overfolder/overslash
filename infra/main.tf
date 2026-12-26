@@ -75,7 +75,7 @@ module "networking" {
   base_prefix = local.base_prefix
 
   enable_connector      = var.use_private_vpc
-  enable_gateway_subnet = local.gateway_db_enabled
+  enable_gateway_subnet = local.gateway_subnet_enabled
 
   depends_on = [google_project_service.apis]
 }
@@ -125,7 +125,7 @@ module "artifact_registry" {
   # mirror keeps their pull off Docker Hub's availability and rate limits, and
   # puts them where Container Scanning can see them.
   enable_docker_hub_remote = (
-    var.enable_overfwd || var.enable_metrics_sidecar
+    var.enable_overfwd || var.enable_metrics_sidecar || local.gateway_vm_enabled
     || anytrue([for g in values(local.hosted_mcp_gateways) : g.image_from_docker_hub])
   )
 
@@ -744,7 +744,8 @@ module "gateway_db" {
 # overfwd: images we deploy but do not build here, digest-pinned, not attached
 # to the VPC, each with its own role-less identity.
 module "cloud_run_mcp_gateway" {
-  for_each = local.hosted_mcp_gateways
+  # Not for a gateway that runs on the gateway VM (placement = "vm").
+  for_each = local.cloudrun_gateways
 
   source      = "./modules/cloud-run-mcp-gateway"
   project_id  = var.project_id
@@ -792,6 +793,62 @@ module "cloud_run_mcp_gateway" {
     module.secret_manager,
     module.artifact_registry,
     module.cloud_run,
+  ]
+}
+
+# --- Gateway VM (optional; docs/design/gateway-vm-hosting.md) ---
+#
+# Gateways whose `placement` is not "cloudrun". The API is wired exactly as
+# for Cloud Run (same domain, key and IAM audience): the VM serves the same
+# hostnames once DNS points at `gateway_vm_ip`, and checks the same ID token.
+module "gateway_vm" {
+  count = local.gateway_vm_enabled ? 1 : 0
+
+  source      = "./modules/gateway-vm"
+  project_id  = var.project_id
+  region      = var.region
+  zone        = var.gateway_vm.zone
+  base_prefix = local.base_prefix
+
+  deletion_protection = local.env == "prod"
+  machine_type        = var.gateway_vm.machine_type
+  data_disk_size_gb   = var.gateway_vm.data_disk_size_gb
+  runtime             = var.gateway_vm.runtime
+
+  network_name   = module.networking[0].vpc_name
+  subnetwork_id  = module.networking[0].gateway_subnet_id
+  db_network_tag = local.gateway_db_enabled ? module.gateway_db[0].network_tag : ""
+  db_ip          = local.gateway_db_enabled ? module.gateway_db[0].private_ip : ""
+
+  docker_hub_repository_name = "${local.base_prefix}-dockerhub"
+  docker_hub_repository_url  = module.artifact_registry.docker_hub_repository_url
+  api_service_account_email  = module.iam.cloud_run_sa_email
+
+  gateways = {
+    for k, g in local.vm_gateways : k => {
+      mode        = g.placement == "vm" ? "local" : "proxy"
+      domain      = g.domain
+      require_iam = g.require_iam
+      upstream    = g.placement == "vm_proxy" ? module.cloud_run_mcp_gateway[k].service_url : ""
+      image       = g.image_from_docker_hub ? "${module.artifact_registry.docker_hub_repository_url}/${g.image}" : g.image
+      port        = g.port
+      env         = merge(g.env, g.vm_env)
+      # The same secrets the Cloud Run service reads: its gateway key, its
+      # own env_secrets, and its DSN.
+      secrets = merge(
+        { (g.key_env) = module.secret_manager.hosted_gateway_key_secret_ids[k] },
+        g.env_secrets,
+        g.database ? { (g.database_env) = module.gateway_db[0].dsn_secret_ids[k] } : {},
+      )
+      database  = g.database
+      mem_limit = g.vm_mem_limit
+      data_uid  = g.vm_data_uid
+    }
+  }
+
+  depends_on = [
+    google_project_service.apis,
+    module.artifact_registry,
   ]
 }
 
