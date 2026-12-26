@@ -32,6 +32,7 @@ mod actions;
 mod auth;
 mod auth_modes;
 mod mcp;
+mod mcp_headers;
 mod params;
 mod schemes;
 mod sensitive;
