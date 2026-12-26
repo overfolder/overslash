@@ -22,7 +22,7 @@
    | `iam.managed.preventPrivilegedBasicRolesForDefaultServiceAccounts` | enforced | enforced | Nobody *grants* a default SA Editor/Owner later |
    | `iam.disableAuditLoggingExemption` | enforced | enforced | The Data Access audit config cannot exempt a principal (6.7.1) |
    | `storage.publicAccessPrevention` | enforced | enforced | No bucket can be made public. All three buckets are already `enforced` |
-   | `sql.managed.restrictPublicIp` | **off** | enforced | Prod's database stays private. Dev's has a public IP with no authorized networks |
+   | `sql.managed.restrictPublicIp` | **off** | enforced | Prod's database stays private. Dev's has a public IP with no authorized networks. Follows `cloud_sql_public_ip`: enforced wherever the API's database has no public IP |
    | `sql.managed.restrictAuthorizedNetworks` | **off** | enforced | Same split |
    | `iam.managed.disableServiceAccountKeyCreation` | **off** (`allow_service_account_key_creation`) | enforced | The org enforces it. Dev opts out so the Directory-sync key can be minted ([google-directory.md](google-directory.md)) |
 

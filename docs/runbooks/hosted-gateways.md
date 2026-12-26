@@ -172,7 +172,8 @@ add `-H "X-Serverless-Authorization: Bearer $(gcloud auth print-identity-token)"
 - **Private IP only**, on the deployment VPC, in dev and prod alike. In dev
   (no `use_private_vpc`) this brings up the VPC, subnet and
   service-networking peering, but no VPC connector; the API's dev database
-  keeps its public IP.
+  keeps its public IP (and gets a private IP on the same VPC, which the
+  gateway egress firewall denies).
 - **TLS from day one:** the instance is `ENCRYPTED_ONLY`, and the DSN is
   `postgres://<key>:…@<private-ip>:5432/<key>?sslmode=require`. `require`
   encrypts but does not pin the CA; `verify-ca` would need the instance CA

@@ -86,6 +86,10 @@ cloud_run_max_instances = 3
 
 # Networking — Auth Proxy mode (no VPC connector cost)
 use_private_vpc = false
+# The API's database also gets a private IP on the VPC the gateway database
+# brought. Its public IP stays while use_private_vpc is false; to drop it, set
+# both use_private_vpc = true and cloud_sql_public_ip = false
+# (docs/runbooks/cloud-sql-postgres-18.md).
 
 # Cloud Build
 github_owner  = "overfolder"

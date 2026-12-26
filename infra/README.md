@@ -145,7 +145,7 @@ the GitHub button on `/auth/providers` only once both are populated.
 | `artifact-registry` | Docker image repository with cleanup policy, unscanned BuildKit cache repository (+ optional Docker Hub pull-through mirror) |
 | `image-scanning` | Read-only service account and Workload Identity Federation provider for the scheduled image check (`.github/workflows/image-scan.yml`) — see [docs/runbooks/image-scanning.md](../docs/runbooks/image-scanning.md) |
 | `secret-manager` | DB password, encryption key, Google + GitHub login + Google services OAuth secrets |
-| `cloud-sql` | PostgreSQL 16 (Auth Proxy or private IP mode). TLS-only, deletion-protected, pgAudit on — see [docs/runbooks/cloud-sql-hardening.md](../docs/runbooks/cloud-sql-hardening.md) |
+| `cloud-sql` | PostgreSQL 18 (Auth Proxy over the public IP, plus a private IP wherever the VPC exists; `cloud_sql_public_ip` drops the public one). TLS-only, deletion-protected, pgAudit on, instance password policy — see [docs/runbooks/cloud-sql-hardening.md](../docs/runbooks/cloud-sql-hardening.md) and [docs/runbooks/cloud-sql-postgres-18.md](../docs/runbooks/cloud-sql-postgres-18.md) |
 | `cloud-run` | Overslash API with health checks and secret injection |
 | `api-lb` | (Optional, `enable_api_lb`) Global HTTPS LB for `<apex>` + `*.<apex>`: wildcard Certificate Manager cert, TLS 1.2+ `RESTRICTED` SSL policy, Cloud Armor (WAF in preview), optional IPv6 front door (`api_lb_enable_ipv6`) — see [docs/runbooks/lb-hardening.md](../docs/runbooks/lb-hardening.md) |
 | `cloud-build` | GitHub push trigger: build -> push -> deploy |

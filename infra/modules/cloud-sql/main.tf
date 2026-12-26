@@ -25,14 +25,22 @@ variable "zone" {
   default = "europe-west1-b"
 }
 
-variable "use_private_vpc" {
-  type    = bool
-  default = false
+variable "private_network_id" {
+  type        = string
+  default     = ""
+  description = "VPC to give the instance a private IP on (service-networking peering applied). Empty = no private IP."
 }
 
-variable "private_network_id" {
-  type    = string
-  default = ""
+variable "public_ip" {
+  type        = bool
+  default     = true
+  description = "Keep the instance's public IP. Off needs a private IP and clients_on_vpc."
+}
+
+variable "clients_on_vpc" {
+  type        = bool
+  default     = false
+  description = "The API and the jobs reach the database over the VPC connector (use_private_vpc). Without it they arrive on the public IP, so it cannot be dropped."
 }
 
 variable "db_password" {
@@ -41,8 +49,11 @@ variable "db_password" {
 }
 
 resource "google_sql_database_instance" "db" {
-  name             = "${var.base_prefix}-db"
-  database_version = "POSTGRES_16"
+  name = "${var.base_prefix}-db"
+  # Upgraded in place from POSTGRES_16 (docs/runbooks/cloud-sql-postgres-18.md).
+  # A version change must plan as `~ update in-place`; a `-/+` replace would
+  # be refused by deletion_protection below, and must never be forced.
+  database_version = "POSTGRES_18"
   region           = var.region
   project          = var.project_id
 
@@ -53,7 +64,18 @@ resource "google_sql_database_instance" "db" {
   # set it false, apply, then delete.
   deletion_protection = true
 
+  lifecycle {
+    precondition {
+      condition     = var.public_ip || (var.private_network_id != "" && var.clients_on_vpc)
+      error_message = "Dropping the public IP needs a private IP and use_private_vpc = true: the API and the metrics exporter reach a private-only instance through the VPC connector."
+    }
+  }
+
   settings {
+    # Pinned: Cloud SQL defaults Postgres 18 to ENTERPRISE_PLUS, which only
+    # takes db-perf-optimized-N-* tiers. The instance has always been
+    # Enterprise; the pin keeps the major upgrade from moving it.
+    edition           = "ENTERPRISE"
     tier              = var.tier
     disk_size         = var.disk_size_gb
     disk_autoresize   = true
@@ -66,11 +88,14 @@ resource "google_sql_database_instance" "db" {
     }
 
     ip_configuration {
-      # Private VPC mode: private IP only
-      # Auth Proxy mode: public IP (secured by IAM, no open access)
-      ipv4_enabled                                  = !var.use_private_vpc
-      private_network                               = var.use_private_vpc ? var.private_network_id : null
-      enable_private_path_for_google_cloud_services = var.use_private_vpc
+      # Public IP: reached only through the Auth Proxy (IAM, zero authorized
+      # networks). Private IP: on the deployment's VPC, whenever it has one.
+      # Prod has private only; dev has both, so it can drop the public one
+      # once its clients come in over the VPC (cloud_sql_public_ip).
+      ipv4_enabled    = var.public_ip
+      private_network = var.private_network_id != "" ? var.private_network_id : null
+      # BigQuery federation (modules/bi) on a private-only instance.
+      enable_private_path_for_google_cloud_services = var.private_network_id != "" && !var.public_ip
 
       # Refuse plaintext on direct connections (CASA 4.1.1). The Auth Proxy
       # is always TLS and is admitted under any mode, and it is how our
@@ -82,6 +107,27 @@ resource "google_sql_database_instance" "db" {
       # closes is anything connecting straight to the IP. The client
       # certificate is not checked — that is TRUSTED_CLIENT_CERTIFICATE_REQUIRED.
       ssl_mode = "ENCRYPTED_ONLY"
+    }
+
+    # --- Built-in user password policy (CASA 1.1.1) ---
+    #
+    # Checked whenever a password is set: by the Admin API (google_sql_user
+    # below) and by `ALTER ROLE … PASSWORD` (the API's `bi` role). Passwords
+    # set before it are not re-checked. Ours are 32 random alphanumerics
+    # (modules/secret-manager, modules/bi), so the length floor sits below
+    # that. No complexity rule: Cloud SQL's only one demands a special
+    # character, which both generators leave out on purpose (`bi`'s is spliced
+    # into `ALTER ROLE` and must be alphanumeric), so it would refuse our own
+    # next rotation. No minimum change interval: it would block an immediate
+    # re-rotation after a bad one. No reuse rule: the API re-sets `bi` to the
+    # same password on every boot (overslash_db::bi), and a refusal there
+    # rolls back its grant reconcile; random 32-character values never repeat
+    # anyway. No user-name rule: about 3% of random 32-character values
+    # contain "bi", and that boot-time ALTER ROLE would then be refused.
+    # 24 is also `bi::MIN_LEN`.
+    password_validation_policy {
+      enable_password_policy = true
+      min_length             = 24
     }
 
     backup_configuration {

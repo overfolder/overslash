@@ -2,7 +2,7 @@ name: overslash
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg18
     environment:
       POSTGRES_USER: overslash
       POSTGRES_PASSWORD: overslash
@@ -15,8 +15,12 @@ services:
     command: ["postgres", "-c", "max_connections=500"]
     ports:
       - "127.0.0.1:${PG_HOST_PORT:-55432}:5432"
+    # Postgres 18 images keep their data under /var/lib/postgresql/18/docker
+    # and refuse a mount at the old .../data path. A new volume name too, so
+    # the pg16 cluster in `pgdata` is never handed to 18 (it would not start);
+    # remove the old `<project>_pgdata` volume by hand when done.
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata18:/var/lib/postgresql
     healthcheck:
       test: pg_isready -U overslash
       interval: 5s
@@ -190,7 +194,7 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata18:
   cargo-cache:
   api-target:
   dashboard-node-modules:

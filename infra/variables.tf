@@ -195,6 +195,12 @@ variable "use_private_vpc" {
   default     = false
 }
 
+variable "cloud_sql_public_ip" {
+  description = "Keep a public IP on the API's Cloud SQL instance. Unset = !use_private_vpc. It gets a private IP whenever the deployment has a VPC; false drops the public one, and needs use_private_vpc so the API and jobs reach the private one through the connector. False also turns on the sql.managed.restrictPublicIp org policy."
+  type        = bool
+  default     = null
+}
+
 variable "enable_google_directory_sync" {
   description = "Google Workspace Directory group sync: create the instance's directory service account and the Secret Manager secret its JSON key lives in, enable the Admin SDK API, and feed the key to the API as OVERSLASH_GOOGLE_DIRECTORY_SA_KEY. Populate the secret (docs/runbooks/google-directory.md) BEFORE enabling — the API refuses to boot on a key that does not parse."
   type        = bool
