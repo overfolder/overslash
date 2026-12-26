@@ -804,6 +804,7 @@ async fn resync_mcp_service(
         &url,
         &auth,
         oauth_header.as_ref(),
+        None,
     )
     .await?;
     let tools = client

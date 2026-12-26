@@ -11,6 +11,7 @@ use crate::types::{
 };
 
 use super::super::ext::{self, Ext, Pos};
+use super::mcp_headers::{header_name_error, parse_secret_headers};
 use super::shape::{lower_content_media_type, lower_shape};
 use super::{
     parse_additional_properties, parse_aliases, parse_disclose, parse_download,
@@ -105,11 +106,22 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
                         }
                     },
                 };
+                let headers = match a.get("headers") {
+                    None => Vec::new(),
+                    Some(h) => match parse_secret_headers(h, gateway.as_ref()) {
+                        Ok(h) => h,
+                        Err(issue) => {
+                            errors.push(issue);
+                            return Err(errors);
+                        }
+                    },
+                };
                 McpAuth::Bearer {
                     secret_name,
                     generate,
                     release_tool,
                     gateway,
+                    headers,
                 }
             }
             Some("oauth") => {
@@ -190,22 +202,6 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
     })
 }
 
-/// Headers a gateway key may not ride in: the bearer's own, the platform
-/// gateway's Cloud Run IAM token (set only by Overslash), and the ones the
-/// transport owns. Compared lowercased.
-const RESERVED_GATEWAY_HEADERS: &[&str] = &[
-    "authorization",
-    "x-serverless-authorization",
-    "content-type",
-    "content-length",
-    "host",
-    "accept",
-    "connection",
-    "transfer-encoding",
-    "mcp-session-id",
-    "mcp-protocol-version",
-];
-
 /// `x-overslash-mcp.auth.gateway` → [`McpGateway`].
 fn parse_gateway(v: &Value) -> Result<McpGateway, ValidationIssue> {
     let path = "x-overslash-mcp.auth.gateway";
@@ -218,21 +214,8 @@ fn parse_gateway(v: &Value) -> Result<McpGateway, ValidationIssue> {
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or_default();
-    let is_token = !header.is_empty()
-        && header
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
-    if !is_token {
-        return Err(invalid(
-            format!("{path}.header must be a valid HTTP header name"),
-            format!("{path}.header"),
-        ));
-    }
-    if RESERVED_GATEWAY_HEADERS.contains(&header.to_ascii_lowercase().as_str()) {
-        return Err(invalid(
-            format!("{path}.header `{header}` is reserved; the bearer or the transport owns it"),
-            format!("{path}.header"),
-        ));
+    if let Some(issue) = header_name_error(header, &format!("{path}.header")) {
+        return Err(issue);
     }
     let default_secret_name = g
         .get("default_secret_name")
@@ -890,6 +873,7 @@ mod auth_tests {
                     platform_only: false,
                     platform: None,
                 }),
+                headers: Vec::new(),
             }
         );
     }

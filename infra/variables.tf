@@ -571,6 +571,33 @@ variable "hosted_mcp_gateways" {
     condition     = !try(var.hosted_mcp_gateways["whatsapp"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
     error_message = "hosted_mcp_gateways.whatsapp needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
   }
+
+  # The fork of fast-mcp-telegram runs upstream's single-tenant server unless
+  # HOSTED_MODE=true: no gateway key check, and its /setup pages are open.
+  validation {
+    condition     = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || try(var.hosted_mcp_gateways["telegram"].env["HOSTED_MODE"], "") == "true"
+    error_message = "hosted_mcp_gateways.telegram needs env.HOSTED_MODE = \"true\" (the fork's multi-tenant gateway mode)."
+  }
+
+  # Without DATABASE_URL (or S3) the fork keeps sessions in SESSION_DIR, which
+  # Cloud Run wipes on every restart: every tenant would re-pair.
+  validation {
+    condition = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || (
+      try(var.hosted_mcp_gateways["telegram"].database, false)
+      ? try(var.hosted_mcp_gateways["telegram"].database_env, "DATABASE_URL") == "DATABASE_URL"
+      : (
+        contains(keys(try(var.hosted_mcp_gateways["telegram"].env_secrets, {})), "DATABASE_URL")
+        || try(var.hosted_mcp_gateways["telegram"].env["S3_SESSION_STORAGE"], "") == "true"
+      )
+    )
+    error_message = "hosted_mcp_gateways.telegram needs durable session storage: set `database = true` (shared gateway instance), env_secrets.DATABASE_URL, or env.S3_SESSION_STORAGE = \"true\" with a bucket. Without it every session is lost on restart."
+  }
+
+  # Same reason as for WhatsApp: abandoned tokens hold MAX_SESSIONS slots.
+  validation {
+    condition     = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["telegram"].env, {})), "SESSION_IDLE_TTL")
+    error_message = "hosted_mcp_gateways.telegram needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
+  }
 }
 
 variable "gateway_db" {

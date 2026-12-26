@@ -397,6 +397,12 @@
 	// legacy single scalar field in that case.
 	const schemeKeyed = $derived(usesSecret && secretSlots.length > 0);
 	const isSystem = $derived(!!svc?.is_system);
+	// Optional per-instance credentials an MCP template sends in their own
+	// header (the Telegram gateway's 2FA password), bound via `credentials`
+	// next to — never instead of — the bearer's scalar `secret_name`.
+	const mcpHeaderSlots = $derived(
+		isMcp ? ((template?.mcp?.header_secrets ?? []) as SecretSlot[]) : []
+	);
 	// Non-secret per-instance values the template lets an org pin (e.g. the
 	// mailbox gateway's IMAP/SMTP endpoint). System services are not editable.
 	const hasInstanceConfig = $derived(
@@ -555,6 +561,11 @@
 		const slots = ((tpl?.secrets ?? []) as SecretSlot[]).filter((sl) => !!sl.key);
 		const map: Record<string, string> = {};
 		for (const sl of slots) map[sl.key] = s.credentials?.[sl.key] ?? '';
+		// MCP header credentials: seeded like any slot, but never the alias of
+		// the scalar (which is the bearer there), so not in `slots` below.
+		for (const sl of (tpl?.mcp?.header_secrets ?? []) as SecretSlot[]) {
+			if (sl.key) map[sl.key] = s.credentials?.[sl.key] ?? '';
+		}
 		const instanceSlots = slots.filter((sl) => (sl.source ?? 'instance') === 'instance');
 		if (instanceSlots.length === 1 && !map[instanceSlots[0].key] && s.secret_name) {
 			map[instanceSlots[0].key] = s.secret_name;
@@ -691,7 +702,8 @@
 			// paths that still edit it directly — MCP bearer, or a secret
 			// template from an API without scheme keys — never alongside the
 			// map, so the two can't conflict.
-			const sendCredentials = schemeKeyed && !usesOAuth && !isSystem;
+			const sendCredentials =
+				((schemeKeyed && !usesOAuth) || mcpHeaderSlots.length > 0) && !isSystem;
 			const updated = await updateService(svc.id, {
 				name: trimmedName !== svc.name ? trimmedName : undefined,
 				connection_id:
@@ -702,8 +714,10 @@
 					? cleanServiceMap(credentialsToWire(editCredentials))
 					: undefined,
 				config: hasInstanceConfig ? cleanServiceMap(editConfig) : undefined,
+				// On an MCP template the scalar is the bearer: it is edited
+				// alongside the header credentials, not replaced by them.
 				secret_name:
-					!sendCredentials && editSecret !== seededSecretLabel
+					(!sendCredentials || isMcp) && editSecret !== seededSecretLabel
 						? editSecret || null
 						: undefined,
 				url:
@@ -1203,6 +1217,15 @@
 						/>
 					</div>
 				{/if}
+				{#if mcpHeaderSlots.length > 0 && !isSystem}
+					<ServiceCredentials
+						slots={mcpHeaderSlots}
+						bind:credentials={editCredentials}
+						available={availableSecrets}
+						loading={secretsLoading}
+						idPrefix="edit-service-header-cred"
+					/>
+				{/if}
 				{#if moreOptionsCount > 0}
 					<MoreOptions bind:open={showMoreOptions} count={moreOptionsCount}>
 						{#if endpoint.configurable && !urlInMain}
@@ -1589,6 +1612,15 @@
 							loading={secretsLoading}
 						/>
 					</div>
+					{#if mcpHeaderSlots.length > 0}
+						<ServiceCredentials
+							slots={mcpHeaderSlots}
+							bind:credentials={editCredentials}
+							available={availableSecrets}
+							loading={secretsLoading}
+							idPrefix="cred-tab-header"
+						/>
+					{/if}
 					<div class="actions">
 						<button type="button" class="btn primary" onclick={save} disabled={saving}>
 							{saving ? 'Saving…' : 'Save'}

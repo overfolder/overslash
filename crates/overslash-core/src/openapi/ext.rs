@@ -262,6 +262,8 @@ pub enum Pos {
     McpAuth,
     /// `x-overslash-mcp.auth.gateway` — a multi-tenant gateway's outer key.
     McpGateway,
+    /// An `x-overslash-mcp.auth.headers[]` entry — a per-tool secret header.
+    McpSecretHeader,
     /// An authored `x-overslash-mcp.tools[]` entry.
     McpTool,
     /// An `x-overslash-mcp.discovered_tools[]` entry — a pasted `tools/list`
@@ -295,6 +297,7 @@ impl Pos {
             Pos::McpBlock => "the `x-overslash-mcp` block",
             Pos::McpAuth => "`x-overslash-mcp.auth`",
             Pos::McpGateway => "`x-overslash-mcp.auth.gateway`",
+            Pos::McpSecretHeader => "an `x-overslash-mcp.auth.headers[]` entry",
             Pos::McpTool | Pos::McpToolDiscovered => "an MCP tool",
             Pos::McpToolProperty => "an MCP tool input-schema property",
             Pos::PlatformAction => "a platform action",

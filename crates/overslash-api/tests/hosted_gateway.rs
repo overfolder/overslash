@@ -814,6 +814,8 @@ async fn deleting_a_hosted_instance_closes_its_upstream_session() {
         .unwrap_or_else(|| panic!("session_close was called: {seen:?}"));
     assert_eq!(bearer_of(close), token);
     assert_eq!(close.gateway_key.as_deref(), Some(PLATFORM_KEY));
+    // Both gateways' session_close refuse to run without it.
+    assert_eq!(close.arguments, Some(json!({ "confirm": true })));
 }
 
 // ── Device name (`pairing_start.device_name`) ───────────────────────────────

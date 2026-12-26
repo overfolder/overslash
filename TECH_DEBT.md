@@ -542,3 +542,35 @@ go through `ssrf_guard::outbound_client` — the issuer-discovery surface in
 TODO §1.6 is the same class of problem and should be fixed with it rather than
 separately. Note the fakes mint no ID token at all, so the e2e IdP fakes would
 need a JWKS endpoint and a signed payload before this can be tested end to end.
+
+---
+
+## The Telegram 2FA password outlives the pairing it is for
+
+The hosted Telegram gateway needs an account's two-step verification password
+exactly once, when a session is paired. Overslash has no secret with a
+lifetime, so it lives as an ordinary vault secret bound to the instance's
+`telegram_2fa_password` slot (`x-overslash-mcp.auth.headers`, D-NEXT "An MCP
+template may send a per-instance credential in its own header") and stays
+there after pairing succeeds. Anyone who can read the owner's vault and also
+holds a live session could use it to change the account's 2FA settings, and
+it goes stale silently when the user changes the password in Telegram (the
+next pairing reports `password_invalid`; existing sessions keep working).
+
+Ways out, any of which would retire this entry:
+
+- **Temporary secrets**: a secret version with an expiry, deleted (not just
+  hidden) when it lapses. The dashboard would store the password for, say,
+  the pairing window only.
+- **Service-scoped secrets**: a secret owned by the service instance rather
+  than the user's vault, readable only by that instance's calls and deleted
+  with it. That also removes the shared default name
+  (`telegram_2fa_password`) two instances of one owner would otherwise
+  collide on if both bind it.
+- **Secrets with a lifetime tied to an event**: consumed on pairing (cleared
+  once `pairing_complete` reports `success`, or once the minted session is
+  released), or tied to the service's own lifetime.
+
+Until then, the description on the slot tells users it is used once at
+pairing, and they can unbind and delete it afterwards.
+

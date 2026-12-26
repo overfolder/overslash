@@ -3,13 +3,16 @@
 //! HTTP-runtime auth uses (`scope.get_current_secret_value` + AES-GCM).
 //!
 //! `Bearer` may carry a second, deployment-level gateway key in its own
-//! header (`McpGateway`, hosted-runtimes.md Phase 0). Future `Header` /
+//! header (`McpGateway`, hosted-runtimes.md Phase 0), and per-instance
+//! credentials sent only on the tools that name them (`McpSecretHeader`). Future `Header` /
 //! `Headers` variants will extend this file — the router is a `match` on the
 //! `McpAuth` enum and is intentionally exhaustive so the compiler flags
 //! new variants as they're added.
 
 use overslash_core::crypto;
-use overslash_core::types::{McpAuth, McpGateway, ParsedBinding, SecretNamespace, SecretPath};
+use overslash_core::types::{
+    McpAuth, McpGateway, McpSecretHeader, ParsedBinding, SecretNamespace, SecretPath,
+};
 use overslash_db::scopes::OrgScope;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 
@@ -26,11 +29,15 @@ use crate::error::AppError;
 /// to, and this is where that is re-checked for every send — an approval
 /// resolved against the platform gateway and replayed after the instance was
 /// repointed cannot carry the key out.
+///
+/// `tool` is the tool being called: only the secret headers naming it are
+/// attached (`None` attaches none).
 pub async fn resolve_headers(
     state: &AppState,
     scope: &OrgScope,
     auth: &McpAuth,
     url: &str,
+    tool: Option<&str>,
 ) -> Result<HeaderMap, AppError> {
     let mut headers = HeaderMap::new();
     match auth {
@@ -43,6 +50,7 @@ pub async fn resolve_headers(
         McpAuth::Bearer {
             secret_name,
             gateway,
+            headers: secret_headers,
             ..
         } => {
             // secret_name must be resolved to Some before invocation; None here
@@ -87,9 +95,55 @@ pub async fn resolve_headers(
                     );
                 }
             }
+            if let Some(tool) = tool {
+                for h in secret_headers
+                    .iter()
+                    .filter(|h| h.tools.iter().any(|t| t == tool))
+                {
+                    if let Some((name, value)) = secret_header_value(scope, state, h).await? {
+                        headers.insert(name, value);
+                    }
+                }
+            }
         }
     }
     Ok(headers)
+}
+
+/// One resolved [`McpSecretHeader`]: its bound secret from the vault, as
+/// raw bytes so a non-ASCII password survives (only control bytes are
+/// refused). `None` when nothing is bound or the secret has gone missing —
+/// a secret header is always optional. The value is never logged.
+async fn secret_header_value(
+    scope: &OrgScope,
+    state: &AppState,
+    h: &McpSecretHeader,
+) -> Result<Option<(HeaderName, HeaderValue)>, AppError> {
+    let Some(raw) = h.path.as_deref() else {
+        return Ok(None);
+    };
+    let ParsedBinding::Qualified(path) = SecretPath::parse(raw) else {
+        return Err(AppError::Internal(format!(
+            "mcp secret header `{}` was not qualified before invocation",
+            h.header
+        )));
+    };
+    let Some(version) = scope.get_current_secret_value(&path).await? else {
+        return Ok(None);
+    };
+    let key = state.config.keyring()?;
+    let decrypted = crypto::decrypt(&key, &version.encrypted_value)?;
+    let name = HeaderName::from_bytes(h.header.as_bytes()).map_err(|_| {
+        AppError::Internal(format!("invalid MCP secret header name `{}`", h.header))
+    })?;
+    let mut value = HeaderValue::from_bytes(&decrypted).map_err(|_| {
+        AppError::BadRequest(format!(
+            "secret `{}` (sent as `{}`) contains characters not allowed in an HTTP header",
+            path.name, h.header
+        ))
+    })?;
+    value.set_sensitive(true);
+    Ok(Some((name, value)))
 }
 
 /// The gateway key for a *resolved* [`McpGateway`] (see

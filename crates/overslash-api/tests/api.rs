@@ -197,6 +197,7 @@ mod slack;
 mod ssrf_guard;
 mod subaction_scopes;
 mod subdomain_oauth_as;
+mod telegram_two_step;
 mod template_endpoint_fields;
 mod template_validation;
 mod templates;

@@ -186,6 +186,13 @@ pub(super) struct McpDetail {
     /// ISO-8601 timestamp of the most recent tools/list sync. `None` if never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) discovered_at: Option<String>,
+    /// Optional per-instance credentials sent in their own header on the
+    /// tools that need them (`x-overslash-mcp.auth.headers`), e.g. the
+    /// Telegram gateway's 2FA password. Bound per instance through
+    /// `credentials[<key>]`; listed apart from `secrets` because on an MCP
+    /// template the scalar `secret_name` is the bearer, not one of these.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) header_secrets: Vec<overslash_core::types::SecretSlot>,
 }
 
 #[derive(Serialize)]

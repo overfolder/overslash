@@ -228,6 +228,11 @@ pub enum McpAuth {
         /// key of a multi-tenant gateway. See [`McpGateway`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gateway: Option<McpGateway>,
+        /// Per-instance credentials sent as their own header, only on the
+        /// tools that need them (the Telegram gateway's 2FA password on its
+        /// pairing tools). See [`McpSecretHeader`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<McpSecretHeader>,
     },
     /// `Authorization: Bearer <token>`, where the token is a live OAuth access
     /// token resolved at call time from the caller's connection for `provider`
@@ -276,6 +281,30 @@ pub struct McpGateway {
     pub platform: Option<String>,
 }
 
+/// A per-instance credential an MCP template sends in its own header, on
+/// named tools only (`x-overslash-mcp.auth.headers[]`).
+///
+/// The value comes from the credential slot `secret` declares under
+/// `components.x-overslash-secrets`, bound per instance through the
+/// instance's `credentials` map like an HTTP template's slots. It is always
+/// optional: with nothing bound the header is simply not sent. It never
+/// rides a tool's arguments, so approvals, audit and the agent see none of
+/// it — only the resolved vault path is carried with a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpSecretHeader {
+    /// Header the value rides in, sent verbatim.
+    pub header: String,
+    /// The `x-overslash-secrets` slot key the value is bound under.
+    pub secret: String,
+    /// The tools (MCP tool names) the header is sent on. Never empty.
+    pub tools: Vec<String>,
+    /// Resolved copies only, never authored: the qualified vault path the
+    /// instance binds `secret` to. A resolved copy with no binding is dropped
+    /// instead, so `None` never reaches the executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 impl McpAuth {
     /// A plain bearer: no minting, no gateway key.
     pub fn bearer(secret_name: Option<String>) -> Self {
@@ -284,6 +313,15 @@ impl McpAuth {
             generate: false,
             release_tool: None,
             gateway: None,
+            headers: Vec::new(),
+        }
+    }
+
+    /// The per-tool secret headers a bearer template declares.
+    pub fn secret_headers(&self) -> &[McpSecretHeader] {
+        match self {
+            Self::Bearer { headers, .. } => headers,
+            _ => &[],
         }
     }
 }
@@ -400,6 +438,30 @@ impl ServiceDefinition {
                 if !out.iter().any(|s| s.key == slot.key) {
                     out.push(slot);
                 }
+            }
+        }
+        out
+    }
+
+    /// The credential slots an MCP template's per-tool secret headers read
+    /// (`x-overslash-mcp.auth.headers[].secret`), as declared under
+    /// `components.x-overslash-secrets`.
+    ///
+    /// Deliberately *not* part of [`Self::all_slots`]: everything that reads
+    /// that set treats a sole instance-source slot as the alias of the
+    /// legacy scalar `secret_name`, which on an MCP template is the bearer.
+    /// These slots are bound through `credentials` only.
+    pub fn mcp_header_slots(&self) -> Vec<SecretSlot> {
+        let Some(mcp) = self.mcp.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<SecretSlot> = Vec::new();
+        for h in mcp.auth.secret_headers() {
+            if out.iter().any(|s| s.key == h.secret) {
+                continue;
+            }
+            if let Some(slot) = self.secrets.iter().find(|s| s.key == h.secret) {
+                out.push(slot.clone());
             }
         }
         out

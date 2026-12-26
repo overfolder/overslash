@@ -24,14 +24,23 @@ pub(super) fn instance_slot_keys(template: &ServiceDefinition) -> Vec<String> {
     out
 }
 
-/// Every credential slot key the template declares, in `auth` order.
+/// Every credential slot key the template declares, in `auth` order, then
+/// an MCP template's per-tool secret-header slots — bindable through
+/// `credentials`, but never the alias of the scalar `secret_name` (the
+/// bearer), which is why they are not in [`instance_slot_keys`].
 fn all_slot_keys(template: &ServiceDefinition) -> Vec<String> {
-    template
+    let mut keys: Vec<String> = template
         .all_slots()
         .into_iter()
         .map(|s| s.key)
         .filter(|k| !k.is_empty())
-        .collect()
+        .collect();
+    for slot in template.mcp_header_slots() {
+        if !keys.contains(&slot.key) {
+            keys.push(slot.key);
+        }
+    }
+    keys
 }
 
 /// Validate a per-instance `config` map against the template.
