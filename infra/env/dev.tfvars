@@ -156,12 +156,12 @@ hosted_mcp_gateways = {
       SESSION_IDLE_TTL = "720h"
       LOCK_WAIT        = "2m"
     }
-    # TODO: the deployment's Telegram application (my.telegram.org). Until
-    # these are set the gateway starts and answers /healthz, but pairing fails.
-    # env_secrets = {
-    #   API_ID   = "<GSM secret id>"
-    #   API_HASH = "<GSM secret id>"
-    # }
+    # The deployment's Telegram application (my.telegram.org). Create both
+    # secrets before the apply that adds this entry (runbook, "Telegram").
+    env_secrets = {
+      API_ID   = "overslash-dev-telegram-api-id"
+      API_HASH = "overslash-dev-telegram-api-hash"
+    }
   }
 }
 

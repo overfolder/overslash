@@ -94,6 +94,7 @@ async fn start_hosting(stub: SocketAddr) -> Api {
             host: HOST.into(),
             value: PLATFORM_KEY.into(),
             template: "telegram".into(),
+            iam_audience: None,
         }];
         cfg.service_base_overrides
             .insert(HOST.into(), format!("http://{stub}"));
