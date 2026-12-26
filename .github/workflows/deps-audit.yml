@@ -83,7 +83,7 @@ jobs:
     env:
       # cargo-deny only needs `cargo metadata`, which works on any recent
       # toolchain. Without this, rust-toolchain.toml makes rustup download the
-      # pinned 1.98 toolchain plus clippy/rustfmt (~40s) just to read
+      # pinned 1.100 toolchain plus clippy/rustfmt (~40s) just to read
       # manifests. The runner image's stable is used instead.
       RUSTUP_TOOLCHAIN: stable
     steps:

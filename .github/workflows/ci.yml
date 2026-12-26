@@ -213,7 +213,7 @@ jobs:
           # Pinned explicitly rather than left to the action's `stable` default:
           # keep in sync with rust-toolchain.toml, or the action installs one
           # toolchain and cargo silently downloads another on the first build.
-          toolchain: "1.98"
+          toolchain: "1.100"
           components: rustfmt, clippy
       # The `key` suffix must be rotated whenever [profile.*] settings in
       # Cargo.toml change: rust-cache's primary key doesn't hash profiles, so
@@ -347,7 +347,7 @@ jobs:
         with:
           # See the lint job for why the toolchain is pinned explicitly (and
           # must stay in sync with rust-toolchain.toml).
-          toolchain: "1.98"
+          toolchain: "1.100"
           # rust-toolchain.toml declares rustfmt + clippy, so rustup fetches
           # them on the first cargo call whether or not they are listed here.
           # Listing them keeps that cost in the setup step instead of buried,
@@ -426,7 +426,7 @@ jobs:
         with:
           # See the lint job for why the toolchain is pinned explicitly (and
           # must stay in sync with rust-toolchain.toml).
-          toolchain: "1.98"
+          toolchain: "1.100"
           # rust-toolchain.toml declares rustfmt + clippy, so rustup fetches
           # them on the first cargo call whether or not they are listed here.
           # Listing them keeps that cost in the setup step instead of buried,
@@ -571,7 +571,7 @@ jobs:
         with:
           # See the lint job for why the toolchain is pinned explicitly (and
           # must stay in sync with rust-toolchain.toml).
-          toolchain: "1.98"
+          toolchain: "1.100"
           # rust-toolchain.toml declares rustfmt + clippy, so rustup fetches
           # them on the first cargo call whether or not they are listed here.
           # Listing them keeps that cost in the setup step instead of buried,
