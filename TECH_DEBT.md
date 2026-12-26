@@ -550,7 +550,7 @@ need a JWKS endpoint and a signed payload before this can be tested end to end.
 The hosted Telegram gateway needs an account's two-step verification password
 exactly once, when a session is paired. Overslash has no secret with a
 lifetime, so it lives as an ordinary vault secret bound to the instance's
-`telegram_2fa_password` slot (`x-overslash-mcp.auth.headers`, D-NEXT "An MCP
+`telegram_2fa_password` slot (`x-overslash-mcp.auth.headers`, D160 "An MCP
 template may send a per-instance credential in its own header") and stays
 there after pairing succeeds. Anyone who can read the owner's vault and also
 holds a live session could use it to change the account's 2FA settings, and
