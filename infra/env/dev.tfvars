@@ -139,6 +139,30 @@ hosted_mcp_gateways = {
       WHATSAPP_DEVICE_NAME = "Overslash"
     }
   }
+  # Shared Telegram MCP gateway behind `services/telegram.yaml`: our fork of
+  # fast-mcp-telegram in hosted mode (docs/runbooks/hosted-gateways.md,
+  # "Telegram"). `database = true` adds a `telegram` database and DSN secret on
+  # the same gateway Cloud SQL instance. `telegram.mcp.dev CNAME
+  # ghs.googlehosted.com` exists at the registrar.
+  telegram = {
+    enabled  = true
+    database = true
+    domain   = "telegram.mcp.dev.overslash.com"
+    image    = "angelmanuel/fast-mcp-telegram@sha256:fb16b8dfb5cafef2bf9a7c99cde8b722e6ab0bc23603ede23fc462cb96456b78" # 0.47.1-overslash.1
+    env = {
+      HOSTED_MODE      = "true"
+      SESSION_DIR      = "/tmp/sessions" # Telethon's working copy; sessions are in Postgres
+      MAX_SESSIONS     = "200"
+      SESSION_IDLE_TTL = "720h"
+      LOCK_WAIT        = "2m"
+    }
+    # TODO: the deployment's Telegram application (my.telegram.org). Until
+    # these are set the gateway starts and answers /healthz, but pairing fails.
+    # env_secrets = {
+    #   API_ID   = "<GSM secret id>"
+    #   API_HASH = "<GSM secret id>"
+    # }
+  }
 }
 
 # Use the prod oversla.sh shortener instead of spinning up a local one.

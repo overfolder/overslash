@@ -255,9 +255,11 @@ Then create a WhatsApp instance in the dashboard with no URL and call
 
 ## Telegram
 
-Not deployed yet; leave `telegram` out of `hosted_mcp_gateways` until the
-hosting decision lands and a person has registered the deployment's Telegram
-application (`API_ID` / `API_HASH` at my.telegram.org).
+Configured in `infra/env/dev.tfvars` (`telegram.mcp.dev.overslash.com`,
+shared gateway Postgres). Pairing needs the deployment's Telegram application
+(`API_ID` / `API_HASH` from my.telegram.org) in `env_secrets`; until a person
+registers it and stores both in Secret Manager, the gateway runs and answers
+`/healthz` but every pairing fails.
 
 The runtime is our fork, **angel-manuel/fast-mcp-telegram**, in hosted mode
 (`HOSTED_MODE=true`). It is upstream fast-mcp-telegram plus a short series of
