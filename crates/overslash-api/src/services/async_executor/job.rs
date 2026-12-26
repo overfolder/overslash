@@ -386,6 +386,9 @@ pub async fn execute(
 /// `expires_at` is pushed out at the same time so `expire_stale` cannot sweep
 /// the row before anyone can take it.
 ///
+/// A queued row the user has already asked to **cancel** is finalized as
+/// cancelled instead. Requeueing it would have another replica dial it again.
+///
 /// A **hybrid** row must not take that path. Releasing sets `status = 'pending'`,
 /// which is exactly what `claim_async_batch` takes — so a replica shutting down
 /// mid-call would hand a live upstream request to another replica to send
@@ -432,10 +435,24 @@ async fn stop_at_shutdown(
             execution_id = %claim.id,
             "released async execution lease at shutdown; another worker will pick it up"
         ),
-        Ok(false) => tracing::warn!(
-            execution_id = %claim.id,
-            "async execution lease was already gone at shutdown"
-        ),
+        // Refused: a cancel is pending that no heartbeat got to observe, or the
+        // lease is gone. `finish` tells the two apart — it is guarded on
+        // `worker_id`, so a lost lease writes nothing and emits nothing.
+        Ok(false) => {
+            tracing::info!(
+                execution_id = %claim.id,
+                "async execution not released at shutdown; finalizing a pending cancel if still owned"
+            );
+            finish(
+                state,
+                system,
+                approval,
+                claim,
+                worker_id,
+                AsyncOutcome::Cancelled,
+            )
+            .await;
+        }
         Err(e) => tracing::error!(
             execution_id = %claim.id,
             "failed to release async execution lease at shutdown: {e}"
