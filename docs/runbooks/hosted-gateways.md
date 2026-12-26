@@ -389,6 +389,10 @@ and the same ID token check. The API does not change.
   `DATA_DIR=/data` (media on the data disk) and Telegram
   `SESSION_DIR=/data/sessions`. `vm_mem_limit` (default `768m`) caps the
   container.
+- `[P1] overslash-{env} Gateway VM High Disk Usage` (email) fires when a
+  filesystem is over 80% for 15 minutes. Its text says what to free on each
+  disk. `ovs-docker-prune.timer` removes unused images and build cache older
+  than 7 days every Sunday at 04:00 (±1 h).
 - With `require_iam`, Caddy refuses any request without the API's Google ID
   token for `https://<domain>` (`idtoken-verify`), exactly as Cloud Run IAM
   does: `401` without a token, `403` for a wrong one.
@@ -402,6 +406,9 @@ sudo ovs-compose ps                          # caddy, idtoken-verify, gateways p
 sudo ovs-compose logs -f telegram
 sudo iptables -S OVS-FWD                     # the container firewall
 sudo ovs-deploy --force                      # re-read secrets now (after a rotation)
+df -h / /var/lib/ovs-gateways                # boot and data disk
+sudo systemctl start ovs-docker-prune.service  # prune old images now
+systemctl list-timers 'ovs-*'
 ```
 
 Stop `ovs-deploy.timer` before any manual change meant to last: the next run
@@ -409,13 +416,13 @@ converges back within a minute.
 
 ### Stage 0: the VM, nothing on it (dev.tfvars as merged)
 
-1. `make tofu-plan ENV=dev`. Expect 11 to add (VM, service account, two
+1. `make tofu-plan ENV=dev`. Expect 12 to add (VM, service account, two
    roles, mirror reader, IP, two firewalls, disk, snapshot policy and its
-   attachment), and nothing else.
+   attachment, disk alert), and nothing else.
 2. `make tofu-apply ENV=dev`. Wait about 3 minutes for the first boot
    (packages, gVisor, Ops Agent).
-3. On the VM: `sudo systemctl status ovs-firewall ovs-deploy.timer` are both
-   active, `sudo iptables -S OVS-FWD` shows the drops, `docker info | grep -i
+3. On the VM: `ovs-firewall`, `ovs-deploy.timer` and `ovs-docker-prune.timer`
+   are active (`systemctl list-timers 'ovs-*'`), `sudo iptables -S OVS-FWD` shows the drops, `docker info | grep -i
    runtimes` lists `runsc`.
 
 ### Moving one gateway (Telegram first, then WhatsApp)

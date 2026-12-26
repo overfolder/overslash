@@ -113,6 +113,12 @@ variable "verifier_image" {
   default     = "library/python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f" # 3.13-slim
 }
 
+variable "alert_channel_ids" {
+  type        = list(string)
+  default     = []
+  description = "Notification channels for the VM's alerts (the P1 channels: modules/monitoring). Empty = no alert policy, as when alert_email is unset."
+}
+
 variable "gateways" {
   type = map(object({
     mode        = string # "proxy" | "local"
@@ -379,6 +385,53 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm,
     google_artifact_registry_repository_iam_member.vm_docker_hub,
   ]
+}
+
+# --- Alerts --------------------------------------------------------
+
+# Disk over 80% for 15 minutes, on any filesystem; `device` names it. Ops
+# Agent metric through a plain threshold filter, not PromQL: the metric type
+# is built in, so the policy is valid on the apply that creates the VM, before
+# the agent has reported anything (the "fails the first apply" trap Overfolder
+# hit with PromQL policies). /dev/loop* are snap's read-only squashfs images,
+# always full.
+resource "google_monitoring_alert_policy" "high_disk" {
+  count = length(var.alert_channel_ids) > 0 ? 1 : 0
+
+  project      = var.project_id
+  display_name = "[P1] ${var.base_prefix} Gateway VM High Disk Usage"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "A filesystem on the gateway VM is over 80% full"
+
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND resource.labels.instance_id = \"${google_compute_instance.vm.instance_id}\" AND metric.type = \"agent.googleapis.com/disk/percent_used\" AND metric.labels.state = \"used\" AND NOT metric.labels.device = starts_with(\"/dev/loop\")"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 80
+      duration        = "900s"
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MEAN"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  notification_channels = var.alert_channel_ids
+
+  alert_strategy {
+    auto_close = "604800s"
+  }
+
+  documentation {
+    content   = "A filesystem on the gateway VM (`${local.name}`) is over 80% full; the `device` label names it. **Boot disk:** usually old images. `ovs-docker-prune.timer` removes unused ones weekly; run it now with `sudo systemctl start ovs-docker-prune.service`. Container logs are capped (20 MB × 5 per container). **Data disk** (`/var/lib/ovs-gateways`): WhatsApp's media cache, `MEDIA_MAX_BYTES` per session. Lower it, or grow `gateway_vm.data_disk_size_gb` (pd-balanced resizes online, then `sudo resize2fs /dev/disk/by-id/google-ovs-data`). Runbook: docs/runbooks/hosted-gateways.md, \"Gateway VM\"."
+    mime_type = "text/markdown"
+  }
 }
 
 output "ip" {

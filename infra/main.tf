@@ -824,6 +824,9 @@ module "gateway_vm" {
   docker_hub_repository_url  = module.artifact_registry.docker_hub_repository_url
   api_service_account_email  = module.iam.cloud_run_sa_email
 
+  # P1 (email), as the rest of the infrastructure alerts.
+  alert_channel_ids = compact([module.monitoring.email_channel_id])
+
   gateways = {
     for k, g in local.vm_gateways : k => {
       mode        = g.placement == "vm" ? "local" : "proxy"
