@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Converge the gateway VM onto its instance metadata (docs/design/gateway-vm-hosting.md).
+
+Run every minute by ovs-deploy.timer, once at boot by the startup script, and
+with --firewall-only by ovs-firewall.service before Docker starts. Overfolder's
+ovf-deploy (overfolder/overfolder infra/vm/) is the model; the difference is
+that the compose project is *generated* from `ovs-config`, one service per
+gateway the entry places on the VM, so no compose file ships here.
+
+Each run:
+
+  1. picks up a new copy of itself or of the startup script;
+  2. installs the container firewall (below), every run, so a flushed rule
+     comes back within a minute;
+  3. writes the Caddyfile, the verifier and the Ops Agent config;
+  4. logs Docker into Artifact Registry with the VM's own access token;
+  5. when the config changed (or at boot, or with --force), re-reads every
+     secret from Secret Manager into /run/ovs/env.json (tmpfs, root-only);
+  6. `docker compose up -d --remove-orphans`, which recreates only what
+     changed and removes a gateway that left the VM.
+
+Gateway modes (`placement` in tofu):
+
+  proxy  Caddy serves the gateway's domain and forwards to its Cloud Run
+         service. Nothing of the gateway runs here: the VM only takes the
+         traffic, so DNS can move before the session store does.
+  local  The gateway's container runs here, and Caddy forwards to it. It
+         takes the store's lock as soon as Cloud Run lets go (LOCK_WAIT).
+
+The container firewall (iptables, chains OVS-FWD and OVS-IN): a container on
+any `ovs-*` bridge reaches the internet and its own bridge, and nothing
+private: no metadata server (so no service-account token), no host port, no
+RFC1918/CGNAT address, except a `local` gateway with a database, which
+reaches that one address on 5432. Only host processes (this loop, the Ops
+Agent) use the VM's identity.
+
+Stdlib only: the VM has python3 and nothing else is installed for this.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+METADATA = "http://metadata.google.internal/computeMetadata/v1/"
+ETC = Path("/etc/ovs")
+RUN = Path("/run/ovs")
+STATE_NAME = "deploy-state.json"
+STARTUP_STAMP_NAME = "startup-script.sha"
+SELF = Path("/usr/local/sbin/ovs-deploy")
+OPS_AGENT_CONFIG = Path("/etc/google-cloud-ops-agent/config.yaml")
+PROJECT = "ovs"
+
+# Never reachable from a container (see the module docstring).
+PRIVATE_RANGES = [
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8",
+]
+
+# Containers get their own resolver config: public resolvers, never the
+# metadata server's, and no reliance on Docker's 127.0.0.11, which a gVisor
+# sandbox does not reach.
+RESOLV_CONF = "nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions edns0\n"
+
+
+def log(msg):
+    print(f"ovs-deploy: {msg}", flush=True)
+
+
+def metadata(path):
+    req = urllib.request.Request(METADATA + path, headers={"Metadata-Flavor": "Google"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.read().decode()
+
+
+def access_token():
+    return json.loads(metadata("instance/service-accounts/default/token"))["access_token"]
+
+
+def read_secret(project, secret_id, token):
+    url = (
+        f"https://secretmanager.googleapis.com/v1/projects/{project}"
+        f"/secrets/{secret_id}/versions/latest:access"
+    )
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        payload = json.load(resp)["payload"]["data"]
+    return base64.b64decode(payload).decode()
+
+
+def write_if_changed(path, content, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text() == content:
+        os.chmod(path, mode)
+        return False
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(content)
+    os.chmod(tmp, mode)
+    tmp.replace(path)
+    return True
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def run(cmd, **kwargs):
+    return subprocess.run(cmd, check=True, **kwargs)
+
+
+def compose_cmd():
+    return [
+        "docker", "compose", "--project-name", PROJECT,
+        "--project-directory", str(ETC),
+        "-f", str(ETC / "compose.json"),
+        "-f", str(RUN / "env.json"),
+    ]
+
+
+def bridge(name):
+    # Linux caps interface names at 15 bytes; gateway keys are short
+    # (whatsapp, telegram), and tofu refuses longer ones.
+    return f"ovs-{name}"
+
+
+def local_gateways(cfg):
+    return {k: g for k, g in cfg["gateways"].items() if g["mode"] == "local"}
+
+
+# --- Firewall ---------------------------------------------------------------
+
+
+def iptables(*args, check=True):
+    return subprocess.run(["iptables", "-w", *args], check=check, capture_output=True, text=True)
+
+
+def ensure_chain(name):
+    if iptables("-L", name, "-n", check=False).returncode != 0:
+        iptables("-N", name)
+    iptables("-F", name)
+
+
+def ensure_jump(parent, chain):
+    if iptables("-L", parent, "-n", check=False).returncode != 0:
+        iptables("-N", parent)
+    # First rule of the parent, exactly once.
+    while iptables("-C", parent, "-j", chain, check=False).returncode == 0:
+        iptables("-D", parent, "-j", chain)
+    iptables("-I", parent, "1", "-j", chain)
+
+
+def apply_firewall(cfg):
+    subprocess.run(["modprobe", "br_netfilter"], check=False)
+    # Traffic between two containers on one bridge must pass FORWARD too, or
+    # the same-bridge rule below would be all that is missing for a gateway
+    # to reach Caddy's other bridges.
+    Path("/proc/sys/net/bridge/bridge-nf-call-iptables").write_text("1\n")
+
+    ensure_chain("OVS-FWD")
+    iptables("-A", "OVS-FWD", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN")
+    bridges = ["ovs-edge"] + [bridge(k) for k in local_gateways(cfg)]
+    for b in bridges:
+        iptables("-A", "OVS-FWD", "-i", b, "-o", b, "-j", "RETURN")
+    db_ip = cfg.get("db_ip") or ""
+    for name, g in local_gateways(cfg).items():
+        if g.get("database") and db_ip:
+            iptables("-A", "OVS-FWD", "-i", bridge(name), "-d", f"{db_ip}/32",
+                     "-p", "tcp", "--dport", "5432", "-j", "RETURN")
+    for cidr in PRIVATE_RANGES:
+        iptables("-A", "OVS-FWD", "-i", "ovs-+", "-d", cidr, "-j", "DROP")
+    # DOCKER-USER is Docker's hook for exactly this; it leaves it alone, and
+    # creates it only if missing, so ours survives a Docker restart.
+    ensure_jump("DOCKER-USER", "OVS-FWD")
+    iptables("-C", "FORWARD", "-j", "DOCKER-USER", check=False).returncode == 0 or iptables(
+        "-I", "FORWARD", "1", "-j", "DOCKER-USER")
+
+    # Nothing on the host answers a container: not sshd, not the Ops Agent.
+    ensure_chain("OVS-IN")
+    iptables("-A", "OVS-IN", "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "RETURN")
+    iptables("-A", "OVS-IN", "-i", "ovs-+", "-j", "DROP")
+    ensure_jump("INPUT", "OVS-IN")
+
+
+# --- Rendering --------------------------------------------------------------
+
+
+def caddyfile(cfg):
+    out = [
+        "# Generated by ovs-deploy from instance metadata (ovs-config). Do not edit.",
+        "{",
+        "\t# Nothing reloads Caddy: ovs-deploy recreates the container on a change.",
+        "\tadmin off",
+        "\t# The firewall opens TCP only; advertising h3 would point clients at",
+        "\t# a port that never answers.",
+        "\tservers {",
+        "\t\tprotocols h1 h2",
+        "\t}",
+        "}",
+    ]
+    for name, g in sorted(cfg["gateways"].items()):
+        audience = f"https://{g['domain']}"
+        out += [
+            "", f"{g['domain']} {{", "\troute {",
+            "\t\t# Ours alone: whatever a client sends is dropped, and forward_auth",
+            "\t\t# sets it afresh for the verifier.",
+            "\t\trequest_header -X-Ovs-Audience",
+        ]
+        if g["require_iam"]:
+            out += [
+                "\t\t# Cloud Run IAM's check (D159), here: a Google ID token of the",
+                "\t\t# API's service account for this exact audience.",
+                "\t\tforward_auth idtoken-verify:9000 {",
+                "\t\t\turi /verify",
+                f"\t\t\theader_up X-Ovs-Audience {audience}",
+                "\t\t}",
+            ]
+        if g["mode"] == "local":
+            out += [
+                "\t\t# The gateway never sees the token; Cloud Run strips it too.",
+                "\t\trequest_header -X-Serverless-Authorization",
+                f"\t\treverse_proxy {name}:{g['port']} {{",
+                "\t\t\tflush_interval -1",
+                "\t\t}",
+            ]
+        else:
+            # Cloud Run accepts the same token on its run.app URL, because
+            # the service lists https://<domain> in custom_audiences.
+            out += [
+                f"\t\treverse_proxy {g['upstream']} {{",
+                "\t\t\theader_up Host {upstream_hostport}",
+                "\t\t\tflush_interval -1",
+                "\t\t}",
+            ]
+        out += ["\t}", "}"]
+    return "\n".join(out) + "\n"
+
+
+LOGGING = {
+    "driver": "json-file",
+    "options": {"max-size": "20m", "max-file": "5", "labels": "com.docker.compose.service"},
+}
+
+
+def hardening(read_only=True):
+    h = {
+        "restart": "unless-stopped",
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"],
+        "pids_limit": 512,
+        "logging": LOGGING,
+    }
+    if read_only:
+        h["read_only"] = True
+        h["tmpfs"] = ["/tmp:size=256m,mode=1777"]
+    return h
+
+
+def compose(cfg, files):
+    data = Path(cfg["data_dir"])
+    edge = cfg["edge"]
+    gws = local_gateways(cfg)
+    audiences = sorted(f"https://{g['domain']}" for g in cfg["gateways"].values() if g["require_iam"])
+
+    networks = {"ovs-edge": {"driver_opts": {"com.docker.network.bridge.name": "ovs-edge"}}}
+    for name in gws:
+        networks[bridge(name)] = {"driver_opts": {"com.docker.network.bridge.name": bridge(name)}}
+
+    services = {}
+    if cfg["gateways"]:
+        services["caddy"] = {
+            "image": edge["caddy_image"],
+            # Binds 80/443 and writes its certificates; it holds no secret.
+            "cap_add": ["NET_BIND_SERVICE"],
+            **hardening(read_only=False),
+            "ports": ["80:80", "443:443"],
+            "networks": sorted(networks),
+            "labels": {"ovs.config-hash": sha(files["Caddyfile"])},
+            "volumes": [
+                f"{ETC / 'Caddyfile'}:/etc/caddy/Caddyfile:ro",
+                f"{data / 'caddy'}:/data",
+            ],
+        }
+    if audiences:
+        services["idtoken-verify"] = {
+            "image": edge["verifier_image"],
+            **hardening(),
+            "user": "65534:65534",
+            "command": ["python3", "-I", "/app/idtoken-verify.py"],
+            "environment": {
+                "ALLOWED_EMAILS": ",".join(edge["allowed_emails"]),
+                "ALLOWED_AUDIENCES": ",".join(audiences),
+                "PORT": "9000",
+            },
+            "networks": ["ovs-edge"],
+            "labels": {"ovs.config-hash": sha(files["idtoken-verify.py"])},
+            "volumes": [f"{ETC / 'idtoken-verify.py'}:/app/idtoken-verify.py:ro"],
+        }
+    for name, g in sorted(gws.items()):
+        services[name] = {
+            "image": g["image"],
+            **hardening(),
+            "runtime": cfg["runtime"],
+            "mem_limit": g["mem_limit"],
+            # Time to close sockets and drop the store's advisory lock.
+            "stop_grace_period": "30s",
+            "networks": [bridge(name)],
+            "volumes": [
+                f"{data / name}:/data",
+                f"{ETC / 'resolv.conf'}:/etc/resolv.conf:ro",
+            ],
+        }
+    return json.dumps({"name": PROJECT, "services": services, "networks": networks}, indent=1, sort_keys=True)
+
+
+def render_env(cfg, token):
+    """Each gateway's environment, secrets included, as a compose override.
+
+    JSON is valid YAML. Values go through the compose file rather than an
+    env_file because a secret may hold a newline or a quote; `$` is doubled
+    because compose interpolates the file.
+    """
+    services = {}
+    for name, g in sorted(local_gateways(cfg).items()):
+        env = dict(g["env"])
+        env["PORT"] = str(g["port"])
+        for key, secret_id in g["secrets"].items():
+            env[key] = read_secret(cfg["project"], secret_id, token)
+        services[name] = {"environment": {k: v.replace("$", "$$") for k, v in env.items()}}
+    return json.dumps({"services": services}, indent=1, sort_keys=True)
+
+
+# --- Main -------------------------------------------------------------------
+
+
+def self_update(data_dir):
+    """Pick up a new ovs-deploy or startup script without a reboot (see ovf-deploy)."""
+    new = metadata("instance/attributes/ovs-deploy")
+    if write_if_changed(SELF, new, 0o755):
+        log("ovs-deploy updated, re-executing")
+        os.execv(sys.executable, [sys.executable, str(SELF), *sys.argv[1:]])
+
+    startup = metadata("instance/attributes/startup-script")
+    stamp_path = data_dir / STARTUP_STAMP_NAME
+    stamp = stamp_path.read_text().strip() if stamp_path.exists() else ""
+    if stamp != sha(startup):
+        log("startup script changed, re-running it")
+        run([
+            "systemd-run", "--no-block", "--unit", f"ovs-startup-rerun-{int(time.time())}",
+            "google_metadata_script_runner", "startup",
+        ])
+
+
+def prepare_data_dirs(cfg):
+    data = Path(cfg["data_dir"])
+    (data / "caddy").mkdir(parents=True, exist_ok=True)
+    for name, g in local_gateways(cfg).items():
+        d = data / name
+        d.mkdir(parents=True, exist_ok=True)
+        # Owned by the gateway's own uid and nobody else's: one gateway's
+        # media and working files are not another's to read.
+        os.chown(d, g["data_uid"], g["data_uid"])
+        os.chmod(d, 0o700)
+
+
+def main():
+    args = sys.argv[1:]
+    cfg_text = metadata("instance/attributes/ovs-config")
+    cfg = json.loads(cfg_text)
+
+    if "--firewall-only" in args:
+        apply_firewall(cfg)
+        return
+
+    data_dir = Path(cfg["data_dir"])
+    data_dir.mkdir(parents=True, exist_ok=True)
+    self_update(data_dir)
+    apply_firewall(cfg)
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    prepare_data_dirs(cfg)
+
+    files = {
+        "Caddyfile": caddyfile(cfg),
+        "idtoken-verify.py": metadata("instance/attributes/ovs-idtoken-verify"),
+        "resolv.conf": RESOLV_CONF,
+    }
+    for fname, content in files.items():
+        if write_if_changed(ETC / fname, content, 0o644):
+            log(f"updated {fname}")
+    write_if_changed(ETC / "compose.json", compose(cfg, files), 0o644)
+
+    ops_agent = metadata("instance/attributes/ovs-ops-agent")
+    if OPS_AGENT_CONFIG.parent.exists() and write_if_changed(OPS_AGENT_CONFIG, ops_agent, 0o644):
+        log("updated Ops Agent config")
+        run(["systemctl", "restart", "google-cloud-ops-agent"])
+
+    token = access_token()
+    run(
+        ["docker", "login", "-u", "oauth2accesstoken", "--password-stdin", f"https://{cfg['registry']}"],
+        input=token.encode(), stdout=subprocess.DEVNULL,
+    )
+
+    # Secrets are read when Cloud Run would read them: on a new config (a new
+    # revision there) or a boot, not every minute. A rotated secret lands
+    # with `ovs-deploy --force` or the next config change.
+    state = {"config": sha(cfg_text + "".join(files[f] for f in sorted(files)))}
+    state_path = data_dir / STATE_NAME
+    try:
+        old = json.loads(state_path.read_text())
+    except (OSError, ValueError):
+        old = {}
+    env_path = RUN / "env.json"
+    if "--force" in args or state != old or not env_path.exists():
+        log("rendering environment")
+        write_if_changed(env_path, render_env(cfg, token), 0o600)
+
+    if cfg["gateways"]:
+        run(compose_cmd() + ["up", "-d", "--remove-orphans", "--quiet-pull"])
+    else:
+        # No gateway placed on the VM yet (or any more): nothing to run, and
+        # `up` refuses an empty project. `down` clears what a previous
+        # placement left.
+        run(compose_cmd() + ["down", "--remove-orphans"])
+
+    if state != old:
+        state_path.write_text(json.dumps(state))
+        log(f"converged: {state}")
+
+
+if __name__ == "__main__":
+    main()
