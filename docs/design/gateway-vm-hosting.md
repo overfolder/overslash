@@ -113,7 +113,7 @@ on it, shipped as instance metadata.
 | `ovs-deploy` | Every minute: converges the VM onto `ovs-config` (below). Also `--firewall-only`, run before `docker.service` at boot |
 | `idtoken-verify.py` | Cloud Run IAM's check, for Caddy's `forward_auth` (below) |
 | `ops-agent.yaml` | Container logs to Cloud Logging with `labels.compose_service`; host metrics, memory included |
-| `test_idtoken_verify.py` | The verifier's tests, run in CI (`Infrastructure` job) |
+| `test_idtoken_verify.py` | The verifier's tests: `python3 -I infra/gateway-vm/test_idtoken_verify.py` (needs `openssl`) |
 
 **`ovs-deploy`** (stdlib Python, modelled on Overfolder's `ovf-deploy`) reads
 `ovs-config` from metadata. That is one JSON object rendered by tofu: the
