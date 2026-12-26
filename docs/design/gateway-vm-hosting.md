@@ -109,7 +109,7 @@ on it, shipped as instance metadata.
 
 | File | Role |
 |---|---|
-| `startup.sh` | Every boot: data disk, `docker.io` + compose v2 from Ubuntu's archive, gVisor from its signed apt repository, Ops Agent, unattended reboots at 03:00 when a patch needs one, the firewall unit (before Docker), the deploy timer |
+| `startup.sh` | Every boot: data disk, `docker.io` + compose v2 from Ubuntu's archive, gVisor from its signed apt repository, Ops Agent, unattended reboots at 03:00 when a patch needs one, the firewall unit (before Docker), the deploy timer, and a weekly `ovs-docker-prune` timer (unused images and build cache older than 7 days; never volumes) |
 | `ovs-deploy` | Every minute: converges the VM onto `ovs-config` (below). Also `--firewall-only`, run before `docker.service` at boot |
 | `idtoken-verify.py` | Cloud Run IAM's check, for Caddy's `forward_auth` (below) |
 | `ops-agent.yaml` | Container logs to Cloud Logging with `labels.compose_service`; host metrics, memory included |
@@ -251,8 +251,16 @@ rather than grow the disk.
   `sudo ovs-deploy --force` (or any config change) re-reads.
 - **OS:** unattended-upgrades. A kernel update reboots at 03:00 UTC, about a
   minute down. E2 live-migrates through Google's host maintenance.
-- **Alerts:** none today for the gateways on either platform, so nothing goes
-  silent. The follow-up adds VM CPU, memory and disk alerts (GCE / Ops Agent
+- **Disk:** every image bump leaves the old image on the boot disk.
+  `ovs-docker-prune.timer` removes unused images and build cache older than
+  7 days every Sunday, following Overfolder's #906 after its dev VM's boot
+  disk filled. Container logs are capped at 20 MB × 5 per container.
+  **`[P1] … Gateway VM High Disk Usage`** fires when any filesystem (boot or
+  data, `device` names it) is over 80% for 15 minutes. It is a threshold
+  policy on the Ops Agent's built-in `agent.googleapis.com/disk/percent_used`,
+  not PromQL, so it is valid on the apply that creates the VM.
+- **Other alerts:** none today for the gateways on either platform, so nothing
+  goes silent. The follow-up adds VM CPU and memory alerts (GCE / Ops Agent
   metrics, safe on a first apply), a log-based "container restarting" alert,
   and an uptime check against a domain (an ID token is needed, so a
   synthetic monitor rather than a plain uptime check). Any PromQL policy
@@ -283,7 +291,7 @@ a gateway in `vm` placement along with its service.
 | 0 | `gateway_vm.enabled = true`, both gateways `cloudrun`. The VM boots, firewall on, nothing served. | **dev, this PR** |
 | 1 | Telegram: `vm_proxy`, A record, certificate. Then `vm`. Pair, receive, deploy without re-pairing. Measure memory. | dev |
 | 2 | WhatsApp: the same two steps. Measure a paired session. | dev |
-| 3 | Alerts (above). Size `MAX_SESSIONS` and the machine type from stages 1–2. | dev |
+| 3 | CPU and memory alerts (the disk alert ships with the VM). Size `MAX_SESSIONS` and the machine type from stages 1–2. | dev |
 | 4 | Prod: `gateway_vm.enabled`, gateways created directly with `placement = "vm"` (no Cloud Run step, nothing to migrate) and their A records. | prod |
 | 5 | Delete `modules/cloud-run-mcp-gateway` and `vm_proxy` once nothing uses Cloud Run. | both |
 

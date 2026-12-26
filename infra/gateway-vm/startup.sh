@@ -121,6 +121,38 @@ OnUnitInactiveSec=60s
 WantedBy=timers.target
 UNIT
 
+# Every image bump leaves the previous image behind on the boot disk, and
+# nothing else removes it (overfolder/overfolder#906 filled its dev VM's boot
+# disk this way). Weekly: unused images and build cache older than 7 days.
+# `until` compares the build time, and images any container uses are always
+# kept. A rollback needs nothing local: ovs-deploy pulls by digest from
+# Artifact Registry. Never volumes, containers or networks. The disk alert
+# (modules/gateway-vm) is the backstop.
+cat > /etc/systemd/system/ovs-docker-prune.service <<'UNIT'
+[Unit]
+Description=Prune unused Docker images and build cache older than 7 days
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker image prune --all --force --filter until=168h
+ExecStart=/usr/bin/docker builder prune --all --force --filter until=168h
+UNIT
+
+cat > /etc/systemd/system/ovs-docker-prune.timer <<'UNIT'
+[Unit]
+Description=Run ovs-docker-prune weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 mkdir -p /etc/systemd/system/docker.service.d
 cat > /etc/systemd/system/docker.service.d/ovs-firewall.conf <<'UNIT'
 [Unit]
@@ -137,7 +169,7 @@ if [ "$DOCKER_RESTART" = 1 ]; then
   systemctl restart docker
 fi
 systemctl enable --now docker
-systemctl enable --now ovs-deploy.timer
+systemctl enable --now ovs-deploy.timer ovs-docker-prune.timer
 # What ovs-deploy compares against to notice a newer copy of this script.
 md startup-script | sha256sum | cut -c1-16 > "$DATA_DIR/startup-script.sha"
 # Converge now rather than in 30s; a failure here is retried by the timer.
