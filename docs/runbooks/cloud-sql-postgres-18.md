@@ -48,6 +48,10 @@ maintenance window.
    bin/db-shell.sh $ENV -c "select extname, extversion from pg_extension order by 1;"
    ```
 
+   Expect `pgaudit` and `vector` (plus `pg_trgm`, `plpgsql`). If `pgaudit` is missing, the
+   hardening runbook's `CREATE EXTENSION` step was skipped on this instance; the *After*
+   step below creates it.
+
 3. **Take an on-demand backup** right before the upgrade. Cloud SQL also takes two
    "upgrade backups" of its own (before and after), but this one is yours to name:
 
@@ -86,8 +90,14 @@ private IP on dev is a separate instance update after that; give it a minute.
 # Statistics are not carried over by the upgrade.
 bin/db-shell.sh $ENV -c 'ANALYZE;'
 
-# Move the extensions to the versions 18 ships (no-ops if already current).
-bin/db-shell.sh $ENV -c 'ALTER EXTENSION pgaudit UPDATE; ALTER EXTENSION vector UPDATE;'
+# pgAudit: the flags only load the library; nothing is logged until the
+# extension exists. It was never created on dev (cloud-sql-hardening.md has
+# the one-off step), so create it if missing, then move both extensions to the
+# versions 18 ships. Each is its own -c: psql stops a multi-statement -c at
+# the first error, so one missing extension would skip the other.
+bin/db-shell.sh $ENV -c 'CREATE EXTENSION IF NOT EXISTS pgaudit;'
+bin/db-shell.sh $ENV -c 'ALTER EXTENSION pgaudit UPDATE;'
+bin/db-shell.sh $ENV -c 'ALTER EXTENSION vector UPDATE;'
 bin/db-shell.sh $ENV -c "select version(); select extname, extversion from pg_extension order by 1;"
 
 # Instance settings.
