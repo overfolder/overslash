@@ -59,6 +59,7 @@ fastembed = { version = "8", optional = true, default-features = false, features
 pg_query = { version = "18", optional = true }
 
 [dev-dependencies]
+proptest = "1"
 tempfile = "3"
 
 [lints]

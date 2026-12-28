@@ -259,7 +259,9 @@ const MAX_DB_LABEL_LEN: usize = crate::tags::MAX_TAG_LEN - "db:".len();
 ///
 /// Note `*`, `?` and `[` are *not* collapsed: they have always been
 /// pattern-significant here, rules are written with them deliberately, and
-/// stripping them now would silently re-target existing grants.
+/// stripping them now would silently re-target existing grants. A rule saved
+/// from an approval escapes them instead (`matching::literal_key`), so the
+/// value the agent sent is remembered as itself.
 fn sanitize_key_component(s: &str) -> String {
     s.chars()
         .map(|c| {

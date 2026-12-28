@@ -2,6 +2,7 @@
 	import { session, type MeIdentity, type SecretMetadata, type PermissionRule, type UserPreferences } from '#lib/session.ts';
 	import { theme, timeFormat } from '#lib/stores/shell.ts';
 	import { formatTime, ttlRemaining } from '#lib/utils/time.ts';
+	import { displayKey } from '#lib/approvals/format.ts';
 	import { goto, invalidateAll } from '$app/navigation';
 	import ConfirmModal from '#lib/components/ConfirmModal.svelte';
 	import ReplaceByocModal from '#lib/components/services/ReplaceByocModal.svelte';
@@ -303,9 +304,9 @@
 						<div class="row-main">
 							{#if rule.description}
 								<div class="row-title">{rule.description}</div>
-								<div class="row-key mono">{rule.action_pattern}</div>
+								<div class="row-key mono" title={rule.action_pattern}>{displayKey(rule.action_pattern)}</div>
 							{:else}
-								<div class="row-title mono">{rule.action_pattern}</div>
+								<div class="row-title mono" title={rule.action_pattern}>{displayKey(rule.action_pattern)}</div>
 							{/if}
 							<div class="row-sub">
 								<span class="pill pill-{rule.effect}">{rule.effect}</span>
