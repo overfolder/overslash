@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.31.0](https://github.com/overfolder/overslash/compare/v0.30.2...v0.31.0) (2026-12-29)
+
+
+### Features
+
+* Cloud Run IAM for hosted MCP gateways, on by default ([#958](https://github.com/overfolder/overslash/issues/958)) ([e9d73e9](https://github.com/overfolder/overslash/commit/e9d73e9b5bd2927a5cbdea8bed3258065a2b67d6))
+* **infra:** shared gateway database and on/off switch for hosted MCP gateways ([#952](https://github.com/overfolder/overslash/issues/952)) ([681ff21](https://github.com/overfolder/overslash/commit/681ff21ba9fb4797a30df48e2b357cacacfe3324))
+* **infra:** upgrade the API's Cloud SQL instance to Postgres 18 ([#965](https://github.com/overfolder/overslash/issues/965)) ([9709de9](https://github.com/overfolder/overslash/commit/9709de97d23273ede16311a506c09c893372121e))
+* **mcp:** platform-hosted WhatsApp and Telegram gateways ([#880](https://github.com/overfolder/overslash/issues/880)) ([3be3807](https://github.com/overfolder/overslash/commit/3be3807e2aaee89664595d3009cd6116222fb771))
+* **permissions:** sensitive actions — auto-approve opt-in for private-data reads ([#943](https://github.com/overfolder/overslash/issues/943)) ([0717160](https://github.com/overfolder/overslash/commit/0717160e0bdb4eb376cf7812139f6fed62d5db21))
+* **templates:** hosted Telegram gateway tools, 2FA header credential, release-tool confirm fix ([#959](https://github.com/overfolder/overslash/issues/959)) ([d6b71fa](https://github.com/overfolder/overslash/commit/d6b71fad980348d0e2d8d9b222cd30e101b44b5a))
+* **templates:** let an org name its WhatsApp linked devices ([#957](https://github.com/overfolder/overslash/issues/957)) ([8b07918](https://github.com/overfolder/overslash/commit/8b0791813f70a5ad13bcb0ba353364157778bf81))
+* **templates:** one permission key for the Telegram and WhatsApp pairing tools ([#969](https://github.com/overfolder/overslash/issues/969)) ([7b61a79](https://github.com/overfolder/overslash/commit/7b61a79a9036d6e20ac271a52a4402a00e3acc2c))
+
+
+### Bug Fixes
+
+* **actions:** a cancelled async call is not re-dialled after a worker shutdown ([#970](https://github.com/overfolder/overslash/issues/970)) ([624eee4](https://github.com/overfolder/overslash/commit/624eee4014aa0930eaeb18acfa908e00baf8e493))
+* **approvals:** keep deliver: "url" on approved calls and mint at replay ([#964](https://github.com/overfolder/overslash/issues/964)) ([a5cb404](https://github.com/overfolder/overslash/commit/a5cb404aead9853e9393d4269eb51a0aaddfdb56))
+* **approvals:** remember a glob character in the agent's value as itself ([#971](https://github.com/overfolder/overslash/issues/971)) ([c4b374e](https://github.com/overfolder/overslash/commit/c4b374e3f17342d96bf52341a10d0d96989530ab))
+* **ci:** unblock decision allocation and keep placeholders out of workflows ([#954](https://github.com/overfolder/overslash/issues/954)) ([d3de156](https://github.com/overfolder/overslash/commit/d3de15686ff59491469a4650e7e42824b14da16e))
+* **mcp:** show the in-client approval dialog for overslash_read ([#953](https://github.com/overfolder/overslash/issues/953)) ([6345237](https://github.com/overfolder/overslash/commit/63452372f6a236e06e77c89572c0798eb1aa4fa3))
+* **release:** check out .sql files with LF so the Windows build finds the sqlx cache ([#944](https://github.com/overfolder/overslash/issues/944)) ([43651ea](https://github.com/overfolder/overslash/commit/43651ea895754b869cf631dc23e50c96be822d1e))
+* **templates:** short approval labels for MCP tools ([#951](https://github.com/overfolder/overslash/issues/951)) ([8833b9c](https://github.com/overfolder/overslash/commit/8833b9c676b15c189b0677abf1ee3897c55d58d1))
+
 ## [0.30.2](https://github.com/overfolder/overslash/compare/v0.30.1...v0.30.2) (2026-12-13)
 
 
