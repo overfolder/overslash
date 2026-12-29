@@ -92,12 +92,17 @@ bi_publish_views = false
 enable_overfwd = true
 overfwd_domain = "mailbox.overslash.com"
 
-# Platform-hosted MCP gateways behind `services/whatsapp.yaml` and
-# `services/telegram.yaml` (docs/runbooks/hosted-gateways.md). Same shape as
-# dev's entries with the prod domains; both `CNAME ghs.googlehosted.com` exist
-# at the registrar. `database = true` puts each store on the private-IP
-# gateway instance (modules/cloud-sql-gateways) in this VPC. `require_iam`
-# stays at its default (on): the API sends the ID token since v0.31.0.
+# Platform-hosted MCP gateways (docs/runbooks/hosted-gateways.md). Same shape
+# as dev's entries with the prod domain; `whatsapp.mcp CNAME
+# ghs.googlehosted.com` exists at the registrar. `database = true` puts the
+# store on the private-IP gateway instance (modules/cloud-sql-gateways) in this
+# VPC. `require_iam` stays at its default (on): the API sends the ID token
+# since v0.31.0.
+#
+# No Telegram gateway in prod yet: it needs the deployment's Telegram
+# application first. To add it, copy dev's `telegram` entry with
+# `domain = "telegram.mcp.overslash.com"` (its CNAME already exists) and
+# `overslash-prod-telegram-api-{id,hash}` (runbook, "Telegram").
 hosted_mcp_gateways = {
   whatsapp = {
     enabled  = true
@@ -116,26 +121,6 @@ hosted_mcp_gateways = {
       # Name shown under "Linked devices" on the phone, unless pairing_start
       # passes its own device_name.
       WHATSAPP_DEVICE_NAME = "Overslash"
-    }
-  }
-  # Our fork of fast-mcp-telegram in hosted mode. Create both secrets before
-  # the apply that adds this entry (runbook, "Telegram").
-  telegram = {
-    enabled  = true
-    database = true
-    domain   = "telegram.mcp.overslash.com"
-    image    = "angelmanuel/fast-mcp-telegram@sha256:fac9a171f26772aa49d2466944cd5c133ee23afe147e5e28b8efeb9e0fbd707b" # 0.47.1-overslash.2
-    env = {
-      HOSTED_MODE      = "true"
-      SESSION_DIR      = "/tmp/sessions" # Telethon's working copy; sessions are in Postgres
-      MAX_SESSIONS     = "200"
-      SESSION_IDLE_TTL = "720h"
-      LOCK_WAIT        = "2m"
-    }
-    # The deployment's Telegram application (my.telegram.org).
-    env_secrets = {
-      API_ID   = "overslash-prod-telegram-api-id"
-      API_HASH = "overslash-prod-telegram-api-hash"
     }
   }
 }

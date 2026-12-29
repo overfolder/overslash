@@ -31,7 +31,7 @@ the script that checks it.
 | Provider | Account | What it serves |
 |----------|---------|----------------|
 | Vercel | team `amanuelmartincanto-2204s-projects` | project `overslash-landing`: `overslash.com` (redirect) + `www`; project `overslash` (the dashboard): `app`, `*.app` (production), `app.dev`, `*.app.dev`, `overfolder.app.dev`, `overfolder-dev.app.dev` (git branch `dev`) |
-| GCP `overslash` (prod) | `infra/` with `prod.tfvars` | Global external LB (`infra/modules/api-lb`) on `api` + `*.api`, wildcard cert via Certificate Manager DNS authorization; Cloud Run domain mappings `mailbox` (overfwd), `whatsapp.mcp` and `telegram.mcp` (hosted MCP gateways) and `oversla.sh` (shortener) |
+| GCP `overslash` (prod) | `infra/` with `prod.tfvars` | Global external LB (`infra/modules/api-lb`) on `api` + `*.api`, wildcard cert via Certificate Manager DNS authorization; Cloud Run domain mappings `mailbox` (overfwd), `whatsapp.mcp` (hosted MCP gateway) and `oversla.sh` (shortener) |
 | GCP `overslash-dev` | `infra/` with `dev.tfvars` | Cloud Run domain mappings `api.dev` (`domain`), the `extra_api_domain_mappings` list, `mailbox.dev`, `whatsapp.mcp.dev` and `telegram.mcp.dev` (hosted MCP gateways) |
 | Better Stack | status page ([runbook](../../runbooks/status-page.md)) | `status` |
 | Migadu | mail hosting for `overslash.com` | MX, SPF, DKIM, domain verification |
@@ -107,7 +107,7 @@ after it, but a value that is present must still match; `-` for `absent`). The o
 | `mailbox.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | overfwd Mailbox Gateway |
 | `mailbox.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | overfwd Mailbox Gateway |
 | `whatsapp.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`) |
-| `telegram.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | Hosted Telegram MCP gateway (`hosted_mcp_gateways`) |
+| `telegram.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Reserved for the hosted Telegram MCP gateway; no domain mapping yet (not in `prod.tfvars`). Becomes `tls` when it is added |
 | `whatsapp.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`) |
 | `telegram.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted Telegram MCP gateway (`hosted_mcp_gateways`) |
 | `status.overslash.com` | CNAME | `statuspage.betteruptime.com` | tls | Better Stack | |

@@ -256,9 +256,9 @@ Then create a WhatsApp instance in the dashboard with no URL and call
 
 ## Telegram
 
-Configured in `infra/env/dev.tfvars` (`telegram.mcp.dev.overslash.com`) and
-`infra/env/prod.tfvars` (`telegram.mcp.overslash.com`), both on the shared
-gateway Postgres. The deployment's Telegram application (`API_ID` /
+Configured in `infra/env/dev.tfvars` (`telegram.mcp.dev.overslash.com`,
+shared gateway Postgres). Not in prod yet: `telegram.mcp.overslash.com` has its
+CNAME, and the entry waits for the prod Telegram application's two secrets. The deployment's Telegram application (`API_ID` /
 `API_HASH` from my.telegram.org) comes from two Secret Manager secrets, which
 must exist before the apply (the gateway's service account is granted each
 one):
