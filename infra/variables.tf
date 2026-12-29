@@ -452,10 +452,15 @@ variable "enable_overfwd" {
 variable "overfwd_image" {
   description = "overfwd image path *relative to the Docker Hub mirror*, digest-pinned (e.g. `angelmanuel/overfwd@sha256:…`). A moving tag would be an unreviewed third-party code change reaching production on the next revision roll, so a digest is required."
   type        = string
-  # v0.6.0 — adds inline base64 `attachments` on POST /email/send (≤ 20 parts,
-  # 10 MiB decoded by default via OVERFWD_MAX_ATTACHMENT_BYTES; the send body
-  # limit rises to 16 MiB with it). Nothing in `services/email.yaml` sends
-  # attachments yet; this pin is the floor the attachments feature builds on.
+  # v0.6.1 — security release: lettre 0.11.27 (SMTP command and header
+  # injection, STARTTLS response injection), rustls 0.23.49, hickory 0.26 and
+  # the rest of the RustSec advisories cleared, and the runtime base moved to
+  # distroless cc-debian13. No API or config change.
+  #
+  # Still ≥ v0.6.0 — inline base64 `attachments` on POST /email/send (≤ 20
+  # parts, 10 MiB decoded by default via OVERFWD_MAX_ATTACHMENT_BYTES; the send
+  # body limit rises to 16 MiB with it). Nothing in `services/email.yaml` sends
+  # attachments yet; that release is the floor the attachments feature builds on.
   #
   # Still ≥ v0.4.0 — the release where an unparseable IMAP SEARCH key returns a
   # 400 naming the fix instead of `200 []`, an empty key means ALL, and
@@ -466,7 +471,7 @@ variable "overfwd_image" {
   # the module turns that on and would fail closed against an older image.
   #
   # Multi-arch OCI index digest (amd64 + arm64), not a per-platform manifest.
-  default = "angelmanuel/overfwd@sha256:6b2c426dae2639c751313015104bb0271dbb8082c8d2daf701a5e9bda24edf9f"
+  default = "angelmanuel/overfwd@sha256:c142220a968847189046fb2fc674a8e98ced66040b15324c587bfb589c354cd3"
 
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.overfwd_image))
