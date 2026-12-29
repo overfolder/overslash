@@ -92,10 +92,38 @@ bi_publish_views = false
 enable_overfwd = true
 overfwd_domain = "mailbox.overslash.com"
 
-# No hosted WhatsApp gateway in prod yet. To add one, copy dev's
-# `hosted_mcp_gateways.whatsapp` entry with the prod domain
-# (whatsapp.mcp.overslash.com): `database = true` puts its store on the
-# private-IP gateway instance in this VPC.
+# Platform-hosted MCP gateways (docs/runbooks/hosted-gateways.md). Same shape
+# as dev's entries with the prod domain; `whatsapp.mcp CNAME
+# ghs.googlehosted.com` exists at the registrar. `database = true` puts the
+# store on the private-IP gateway instance (modules/cloud-sql-gateways) in this
+# VPC. `require_iam` stays at its default (on): the API sends the ID token
+# since v0.31.0.
+#
+# No Telegram gateway in prod yet: it needs the deployment's Telegram
+# application first. To add it, copy dev's `telegram` entry with
+# `domain = "telegram.mcp.overslash.com"` (its CNAME already exists) and
+# `overslash-prod-telegram-api-{id,hash}` (runbook, "Telegram").
+hosted_mcp_gateways = {
+  whatsapp = {
+    enabled  = true
+    database = true
+    domain   = "whatsapp.mcp.overslash.com"
+    image    = "angelmanuel/whatsapp-mcp@sha256:ce271a2f5bdb4bafd237b4e8497b1711eaf14a7eeef2cc49edea124358917cc4" # 0.10.2
+    env = {
+      SESSION_IDLE_TTL = "720h"
+      MAX_SESSIONS     = "200"
+      MEDIA_MAX_BYTES  = "104857600"
+      MEDIA_TTL        = "24h"
+      LOCK_WAIT        = "2m"
+      # The image runs as uid 1000 and Cloud Run has no writable /data. Only the
+      # media cache lives here; sessions are in Postgres.
+      DATA_DIR = "/tmp/whatsapp-mcp"
+      # Name shown under "Linked devices" on the phone, unless pairing_start
+      # passes its own device_name.
+      WHATSAPP_DEVICE_NAME = "Overslash"
+    }
+  }
+}
 
 # oversla.sh shortener config
 shortener_base_url          = "https://oversla.sh"

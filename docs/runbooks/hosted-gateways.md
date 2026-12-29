@@ -257,7 +257,8 @@ Then create a WhatsApp instance in the dashboard with no URL and call
 ## Telegram
 
 Configured in `infra/env/dev.tfvars` (`telegram.mcp.dev.overslash.com`,
-shared gateway Postgres). The deployment's Telegram application (`API_ID` /
+shared gateway Postgres). Not in prod yet: `telegram.mcp.overslash.com` has its
+CNAME, and the entry waits for the prod Telegram application's two secrets. The deployment's Telegram application (`API_ID` /
 `API_HASH` from my.telegram.org) comes from two Secret Manager secrets, which
 must exist before the apply (the gateway's service account is granted each
 one):
@@ -265,6 +266,10 @@ one):
 ```bash
 printf %s "$API_ID"   | gcloud secrets create overslash-dev-telegram-api-id   --project=overslash-dev --replication-policy=automatic --data-file=-
 printf %s "$API_HASH" | gcloud secrets create overslash-dev-telegram-api-hash --project=overslash-dev --replication-policy=automatic --data-file=-
+
+# prod: same names with `prod`, in the `overslash` project
+printf %s "$API_ID"   | gcloud secrets create overslash-prod-telegram-api-id   --project=overslash --replication-policy=automatic --data-file=-
+printf %s "$API_HASH" | gcloud secrets create overslash-prod-telegram-api-hash --project=overslash --replication-policy=automatic --data-file=-
 ```
 
 Rotating one is `gcloud secrets versions add … --data-file=-` and a new

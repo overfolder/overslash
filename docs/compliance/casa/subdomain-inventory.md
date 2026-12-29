@@ -31,8 +31,8 @@ the script that checks it.
 | Provider | Account | What it serves |
 |----------|---------|----------------|
 | Vercel | team `amanuelmartincanto-2204s-projects` | project `overslash-landing`: `overslash.com` (redirect) + `www`; project `overslash` (the dashboard): `app`, `*.app` (production), `app.dev`, `*.app.dev`, `overfolder.app.dev`, `overfolder-dev.app.dev` (git branch `dev`) |
-| GCP `overslash` (prod) | `infra/` with `prod.tfvars` | Global external LB (`infra/modules/api-lb`) on `api` + `*.api`, wildcard cert via Certificate Manager DNS authorization; Cloud Run domain mappings `mailbox` (overfwd) and `oversla.sh` (shortener) |
-| GCP `overslash-dev` | `infra/` with `dev.tfvars` | Cloud Run domain mappings `api.dev` (`domain`), the `extra_api_domain_mappings` list, `mailbox.dev` |
+| GCP `overslash` (prod) | `infra/` with `prod.tfvars` | Global external LB (`infra/modules/api-lb`) on `api` + `*.api`, wildcard cert via Certificate Manager DNS authorization; Cloud Run domain mappings `mailbox` (overfwd), `whatsapp.mcp` (hosted MCP gateway) and `oversla.sh` (shortener) |
+| GCP `overslash-dev` | `infra/` with `dev.tfvars` | Cloud Run domain mappings `api.dev` (`domain`), the `extra_api_domain_mappings` list, `mailbox.dev`, `whatsapp.mcp.dev` and `telegram.mcp.dev` (hosted MCP gateways) |
 | Better Stack | status page ([runbook](../../runbooks/status-page.md)) | `status` |
 | Migadu | mail hosting for `overslash.com` | MX, SPF, DKIM, domain verification |
 | Namecheap | email forwarding for `oversla.sh` | MX, SPF |
@@ -106,6 +106,12 @@ after it, but a value that is present must still match; `-` for `absent`). The o
 | `*.api.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash-dev` Cloud Run | Per-org dev API hosts (`api_host_suffix`); **accepted risk**, see Findings |
 | `mailbox.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | overfwd Mailbox Gateway |
 | `mailbox.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | overfwd Mailbox Gateway |
+| `whatsapp.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`). `dns` until the prod apply creates its domain mapping, then `tls` |
+| `telegram.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Reserved for the hosted Telegram MCP gateway; no domain mapping yet (not in `prod.tfvars`). Becomes `tls` when it is added |
+| `whatsapp.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`) |
+| `telegram.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted Telegram MCP gateway (`hosted_mcp_gateways`) |
+| `*.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Hosted MCP gateway hosts; **accepted risk**, see Findings |
+| `*.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash-dev` Cloud Run | Hosted MCP gateway hosts, dev; **accepted risk**, see Findings |
 | `status.overslash.com` | CNAME | `statuspage.betteruptime.com` | tls | Better Stack | |
 | `dev.overslash.com` | absent | | - | — | Parent of the dev hosts only |
 | `docs.overslash.com` | absent | | - | — | Docs are on `overslash-docs.vercel.app` (TODO §1 docs site) |
@@ -144,6 +150,24 @@ wildcard, so the row is `dns` (record present, target resolves), not `tls`. Each
 keeps its own explicit `tls` row above, so a mapping that is deleted while still in use does
 fail. Revisit if dev ever holds real customer data, or if the zone moves to Cloud DNS (where
 explicit records would come from Terraform for free).
+
+**`*.mcp.overslash.com` and `*.mcp.dev.overslash.com` are wildcard CNAMEs to
+`ghs.googlehosted.com`, accepted on prod and dev (2026-12-29).** They cover the hosted MCP
+gateways (`hosted_mcp_gateways`, D157), one host per runtime (`whatsapp`, `telegram`). Only
+the hosts with a Cloud Run domain mapping serve anything. Every other label resolves to
+Google's frontends with no certificate for itself, the same shape as `*.api.dev` above. It is
+kept because:
+
+- **No third party can claim a name under it**, for the same reason as `*.api.dev`: a Cloud
+  Run domain mapping needs a verified Search Console owner of `overslash.com`, and only we
+  are. An unmapped label fails TLS on a hostname nobody publishes, and nobody else can make
+  it serve.
+- **A new runtime needs no registrar change.** A gateway is added in `tfvars` alone.
+
+Unlike `*.api.dev`, this one covers prod, so "dev only" is not part of the case. What it costs
+is the same: the wildcard rows are `dns`, and each gateway host keeps its own explicit row
+(`tls` once mapped), so a mapping deleted while in use still fails. Revisit if a provider other
+than Cloud Run ever serves a name under `mcp`, or if the zone moves to Cloud DNS.
 
 No other record failed: every CNAME target resolves (bar the expected Certificate Manager
 case), every `tls` row presents a valid certificate for its own name, and no name seen in
