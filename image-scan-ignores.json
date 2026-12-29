@@ -24,6 +24,24 @@
       "package": "perl",
       "reason": "No Debian fix yet. Memory exhaustion in Perl's Archive::Tar from a crafted tar header. perl-base is in the Debian base for dpkg maintainer scripts only; our processes never run Perl or read tar input. Re-check: rebuild once Debian ships Archive::Tar 3.10.",
       "reviewBy": "2027-03-23"
+    },
+    {
+      "id": "CVE-2026-120664",
+      "package": "openssl",
+      "reason": "No Debian fix yet (trixie: <postponed>, minor issue). CPU exhaustion in X509_verify_cert() from a leaf certificate with a crafted RFC 3779 IPAddrBlocks extension, and only when the application's verify callback accepts verification errors. Our binaries link no OpenSSL: TLS is rustls/aws-lc-rs and deny.toml bans openssl-sys (see the runtime stage of crates/overslash-api/Dockerfile). libssl3 is in the image only because ca-certificates depends on openssl for its update hooks, which run at build time on trusted input. Re-check: rebuild once Debian ships the fix (upstream advisory 2026-12-22).",
+      "reviewBy": "2027-03-29"
+    },
+    {
+      "id": "CVE-2026-151128",
+      "package": "perl",
+      "reason": "No Debian fix in trixie yet (sid fixed in 5.44.0-4). Code injection through Module::Load's load_remote/autoload_remote, which string-eval caller-supplied package, module and import names. Module::Load is not in the image: perl-base, the only Perl package installed (dpkg maintainer scripts), does not ship it (`dpkg -L perl-base` has no Module/Load), and our processes never run Perl. Re-check: rebuild once Debian ships Module::Load 0.40 in trixie.",
+      "reviewBy": "2027-03-29"
+    },
+    {
+      "id": "CVE-2026-151129",
+      "package": "perl",
+      "reason": "No Debian fix in trixie yet (sid fixed in 5.44.0-4). Module::Load maps names with repeated leading separators (\"::::tmp::x\") to absolute paths outside @INC. Same exposure as CVE-2026-151128: perl-base does not ship Module::Load, and our processes never run Perl. Re-check: rebuild once Debian ships Module::Load 0.40 in trixie.",
+      "reviewBy": "2027-03-29"
     }
   ]
 }
