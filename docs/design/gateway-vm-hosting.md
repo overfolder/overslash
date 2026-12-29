@@ -6,6 +6,7 @@ still on Cloud Run. Nothing is applied to prod.
 **Date:** 2026-12-26
 **Related:** [hosted-runtimes.md](hosted-runtimes.md) (Phase 0),
 [docs/runbooks/hosted-gateways.md](../runbooks/hosted-gateways.md) ("Gateway VM"),
+[dev rollout playbook](../runbooks/gateway-vm-dev-rollout.md),
 D39, D157, D158, D159, D160. Prior art: `overfolder/overfolder`
 `docs/design/vm-hosting.md`, `infra/iac/vm.tf`, `infra/vm/`.
 
@@ -295,7 +296,9 @@ a gateway in `vm` placement along with its service.
 | 4 | Prod: `gateway_vm.enabled`, gateways created directly with `placement = "vm"` (no Cloud Run step, nothing to migrate) and their A records. | prod |
 | 5 | Delete `modules/cloud-run-mcp-gateway` and `vm_proxy` once nothing uses Cloud Run. | both |
 
-The runbook has the commands for each stage, verification, and rollback.
+The [dev rollout playbook](../runbooks/gateway-vm-dev-rollout.md) is stages 0–3 as an
+ordered checklist with the expected plan of each apply. The runbook has the commands for
+each stage, verification, and rollback.
 
 ## Alternatives considered
 

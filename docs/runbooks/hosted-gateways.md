@@ -377,7 +377,8 @@ key, and the release tool is only called for tokens Overslash minted.
 Design: [docs/design/gateway-vm-hosting.md](../design/gateway-vm-hosting.md).
 The gateways can run on one Shielded GCE VM (`overslash-{env}-gateways`)
 instead of Cloud Run, on the same Postgres store, behind the same hostnames
-and the same ID token check. The API does not change.
+and the same ID token check. The API does not change. To roll it out in dev,
+follow the [dev rollout playbook](gateway-vm-dev-rollout.md) step by step.
 
 - `gateway_vm = { enabled = true }` creates the VM (`e2-small`, Ubuntu 24.04,
   static IP, data disk with daily snapshots, IAP-only SSH). It takes no
