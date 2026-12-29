@@ -1,0 +1,42 @@
+# Google Cloud Ops Agent config for the gateway VM: container logs to Cloud
+# Logging, plus the agent's default host metrics (CPU, memory, disk; GCE
+# reports no memory without it). Merged over the agent's built-in defaults.
+# Same shape as overfolder/overfolder infra/vm/ops-agent.yaml.
+logging:
+  receivers:
+    ovs_containers:
+      type: files
+      include_paths:
+        - /var/lib/docker/containers/*/*-json.log
+  processors:
+    # Docker's json-file envelope: {"log": "...", "stream": ..., "time": ..., "attrs": {...}}
+    ovs_docker:
+      type: parse_json
+      time_key: time
+      time_format: "%Y-%m-%dT%H:%M:%S.%LZ"
+    # whatsapp-mcp-docker logs JSON (slog); Caddy and the verifier too. A
+    # line that is not JSON (Telegram's uvicorn/loguru text) stays as `log`.
+    ovs_app:
+      type: parse_json
+      field: log
+    ovs_fields:
+      type: modify_fields
+      fields:
+        labels.compose_service:
+          move_from: jsonPayload.attrs."com.docker.compose.service"
+        severity:
+          move_from: jsonPayload.level
+          map_values:
+            DEBUG: DEBUG
+            INFO: INFO
+            WARN: WARNING
+            ERROR: ERROR
+            debug: DEBUG
+            info: INFO
+            warn: WARNING
+            error: ERROR
+  service:
+    pipelines:
+      ovs:
+        receivers: [ovs_containers]
+        processors: [ovs_docker, ovs_app, ovs_fields]
