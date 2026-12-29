@@ -337,7 +337,7 @@ pub(super) async fn call_action_impl(
             &scope_meta.action_key,
         )
         .await;
-        PermissionKey::from_service_action(&scope_meta.service_key, &scope_meta.action_key, &scope)
+        PermissionKey::from_service_action(&scope_meta.service_key, scope_meta.key_action(), &scope)
     };
     // D42: per-table keys join (or, for the bare `:*` fallback, replace)
     // the scope_param keys; column keys ride separately as deny-screen.
@@ -372,9 +372,13 @@ pub(super) async fn call_action_impl(
     // covers this action's risk — Layer 2 is skipped entirely (no permission
     // rule is written, no approval is filed).
     let mut skip_layer2 = false;
+    // Set when the only thing standing between this call and the bypass is
+    // its `x-overslash-sensitive` mark; stamped on the approval it may file.
+    let mut held_sensitive = false;
 
     if ceiling.has_groups {
-        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk) {
+        match group_ceiling::check_ceiling(&ceiling, &ceiling_service, ceiling_risk, meta.sensitive)
+        {
             GroupCeilingResult::ExceedsCeiling(reason) => {
                 return Ok(
                     (StatusCode::FORBIDDEN, Json(CallResponse::Denied { reason })).into_response(),
@@ -384,6 +388,14 @@ pub(super) async fn call_action_impl(
                 if auto_approved && identity.kind != "user" {
                     skip_layer2 = true;
                 }
+                held_sensitive = identity.kind != "user"
+                    && group_ceiling::held_for_sensitivity(
+                        &ceiling,
+                        &ceiling_service,
+                        ceiling_risk,
+                        meta.sensitive,
+                        auto_approved,
+                    );
             }
             GroupCeilingResult::NoGroups => {}
         }
@@ -481,6 +493,13 @@ pub(super) async fn call_action_impl(
     )
     .map_err(|e| AppError::BadRequest(e.to_string()))?;
 
+    // `deliver: "url"` travels with an approval and is minted at replay, so a
+    // call the mint could never honour is refused here, above the gate —
+    // not after a person has approved it. See `deferred::check_deliverable`.
+    if deliver_url {
+        deferred::check_deliverable(&meta, &action_req, req.action.as_deref())?;
+    }
+
     // Resolved *before* the gate on purpose: a call that gets gated stores
     // this budget on the approval, so the eventual replay honours what the
     // caller asked for instead of falling back to a deployment default.
@@ -505,6 +524,7 @@ pub(super) async fn call_action_impl(
         effective,
         pre_meta.needs_gate,
         skip_layer2,
+        held_sensitive,
         mode,
         call_timeout,
     )
@@ -683,7 +703,7 @@ pub(super) async fn call_action_impl(
         return deferred::mint_http_download(&state, &ext, &scope, &action_req, d).await;
     }
 
-    let secret_values = crate::services::action_caller::resolve_credential_values(
+    let creds = crate::services::action_caller::resolve_credentials(
         &state,
         &scope,
         req.service.as_deref(),
@@ -692,13 +712,16 @@ pub(super) async fn call_action_impl(
     )
     .await?;
 
-    let (resolved_url, mut resolved_headers) = inject_secrets(&action_req, &secret_values)
+    let (resolved_url, mut resolved_headers) = inject_secrets(&action_req, &creds.values)
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     // Send-time merge of the live OAuth credential — the only point where
     // the token and the outgoing request meet.
     if let Some(ah) = &auth_header {
         resolved_headers.insert(ah.name.clone(), ah.value.clone());
     }
+    creds
+        .apply_serverless_auth(&state.config, &resolved_url, &mut resolved_headers)
+        .await?;
     // The inline caller's User-Agent, ahead of ours. One already on the request
     // (a Mode A header, a template's) is deliberate and stays as it is.
     if let Some(ua) = caller_ua.upstream_value()
@@ -725,6 +748,7 @@ pub(super) async fn call_action_impl(
         let s = super::call_stream::InlineStream {
             url: &resolved_url,
             headers: &resolved_headers,
+            credential_headers: &http_caller::credential_headers(&action_req, auth_header.as_ref()),
             body: wire.or(action_req.body.as_deref()),
             timeout: call_timeout,
             offer_prefer_stream: transport.offers_prefer_stream(),
@@ -736,11 +760,12 @@ pub(super) async fn call_action_impl(
 
     // Buffered call path (default). Echoed credentials are scrubbed on arrival.
     let scrubber =
-        credential_scrub::CredentialScrubber::injected(&secret_values, auth_header.as_ref());
+        credential_scrub::CredentialScrubber::injected(&creds.values, auth_header.as_ref());
     let mut result = match http_caller::call(
         &action_req.method,
         &resolved_url,
         &resolved_headers,
+        &http_caller::credential_headers(&action_req, auth_header.as_ref()),
         wire.or(action_req.body.as_deref()),
         state.config.max_response_body_bytes,
         call_timeout.duration(),

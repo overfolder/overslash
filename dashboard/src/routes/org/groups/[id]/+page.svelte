@@ -21,6 +21,7 @@
 	import PillPicker from '#lib/components/PillPicker.svelte';
 	import { makeIdentityFormatter, shortEmail } from '#lib/identityDisplay.ts';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 
 	const groupId = $derived(page.params.id as string);
 
@@ -47,6 +48,7 @@
 	let newServiceId = $state('');
 	let newAccessLevel = $state('read');
 	let newAutoApproveLevel = $state('none');
+	let newAutoApproveSensitive = $state(false);
 	let addingGrant = $state(false);
 	let grantError = $state<string | null>(null);
 
@@ -272,12 +274,14 @@
 			const g = await groupsApi.addGrant(groupId, {
 				service_instance_id: newServiceId,
 				access_level: newAccessLevel,
-				auto_approve_level: newAutoApproveLevel
+				auto_approve_level: newAutoApproveLevel,
+				auto_approve_sensitive: newAutoApproveLevel !== 'none' && newAutoApproveSensitive
 			});
 			grants = [...grants, g];
 			newServiceId = '';
 			newAccessLevel = 'read';
 			newAutoApproveLevel = 'none';
+			newAutoApproveSensitive = false;
 		} catch (e) {
 			grantError = apiErrText(e);
 		} finally {
@@ -335,6 +339,17 @@
 			grantError = apiErrText(e);
 			// Force a re-render so any control whose DOM diverged from the
 			// prop snaps back to the unchanged grant value.
+			grants = [...grants];
+		}
+	}
+
+	async function changeAutoApproveSensitive(grant: GroupGrant, auto_approve_sensitive: boolean) {
+		if (auto_approve_sensitive === grant.auto_approve_sensitive) return;
+		try {
+			const fresh = await groupsApi.patchGrant(groupId, grant.id, { auto_approve_sensitive });
+			grants = grants.map((g) => (g.id === grant.id ? fresh : g));
+		} catch (e) {
+			grantError = apiErrText(e);
 			grants = [...grants];
 		}
 	}
@@ -455,6 +470,7 @@
 							<th>Service</th>
 							<th>Access level</th>
 							<th>Auto-approve</th>
+							<th>Sensitive</th>
 							{#if canManageGrantRow}<th></th>{/if}
 						</tr>
 					</thead>
@@ -492,6 +508,17 @@
 										{g.auto_approve_level}
 									{/if}
 								</td>
+								<td>
+									{#if !isSelfGroup || isSelfOwner}
+										<SensitiveToggle
+											checked={g.auto_approve_sensitive}
+											level={g.auto_approve_level}
+											onchange={(on) => changeAutoApproveSensitive(g, on)}
+										/>
+									{:else}
+										{g.auto_approve_sensitive ? 'yes' : 'no'}
+									{/if}
+								</td>
 								{#if canManageGrantRow}
 									<td class="row-actions">
 										<button class="link-danger" onclick={() => requestRemoveGrant(g)}>Remove</button>
@@ -522,6 +549,14 @@
 							value={newAutoApproveLevel}
 							accessLevel={newAccessLevel}
 							onchange={(level) => (newAutoApproveLevel = level)}
+						/>
+					</span>
+					<span class="inline">
+						<span>Sensitive</span>
+						<SensitiveToggle
+							checked={newAutoApproveSensitive}
+							level={newAutoApproveLevel}
+							onchange={(next) => (newAutoApproveSensitive = next)}
 						/>
 					</span>
 					<button type="submit" class="btn btn-primary" disabled={addingGrant}>

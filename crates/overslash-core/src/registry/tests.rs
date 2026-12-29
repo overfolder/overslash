@@ -305,6 +305,22 @@ fn every_shipped_template_has_a_short_summary() {
 }
 
 #[test]
+fn shipped_whatsapp_approval_labels_are_one_short_line() {
+    // The label titles the approval. WhatsApp's descriptions are written for
+    // agents and run to a thousand characters, so a tool with a long one needs
+    // a `summary`.
+    let reg = ServiceRegistry::load_from_dir(&shipped_services_dir(), Vars::for_tests()).unwrap();
+    let whatsapp = reg.get("whatsapp").expect("whatsapp template registered");
+    for (key, action) in &whatsapp.actions {
+        let label = action.label_template();
+        assert!(
+            !label.contains('\n') && label.chars().count() <= 120,
+            "whatsapp '{key}' needs a short summary, its label is: {label:?}"
+        );
+    }
+}
+
+#[test]
 fn shipped_email_host_comes_from_the_deployment_variable() {
     // The whole point of D44: `hosts[0]` — which is what
     // `Config::platform_credential_for` compares the outgoing URL against
@@ -634,4 +650,27 @@ fn shipped_services_have_no_silent_skips() {
             path.display()
         );
     }
+}
+
+#[test]
+fn raw_http_to_a_shipped_sensitive_action_is_sensitive() {
+    let reg = ServiceRegistry::load_from_dir(
+        &shipped_services_dir(),
+        crate::template_vars::Vars::for_tests(),
+    )
+    .unwrap();
+    // gmail get_message / get_thread are marked sensitive.
+    assert!(reg.raw_http_is_sensitive(
+        "GET",
+        "gmail.googleapis.com",
+        "/gmail/v1/users/me/messages/18c2?format=full"
+    ));
+    assert!(reg.raw_http_is_sensitive(
+        "GET",
+        "Gmail.GoogleAPIs.com",
+        "/gmail/v1/users/me/threads/18c2"
+    ));
+    // Labels aren't private content; an unknown host matches nothing.
+    assert!(!reg.raw_http_is_sensitive("GET", "gmail.googleapis.com", "/gmail/v1/users/me/labels"));
+    assert!(!reg.raw_http_is_sensitive("GET", "example.com", "/gmail/v1/users/me/messages/1"));
 }

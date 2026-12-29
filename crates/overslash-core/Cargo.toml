@@ -39,7 +39,6 @@ time = { workspace = true }
 thiserror = { workspace = true }
 rand = { workspace = true }
 aes-gcm = "0.11"
-base64 = "0.23"
 glob-match = "0.2"
 # Lexer + parser only: credential templates are analysed at compile time to
 # learn which secret slots they read. Evaluation (jaq-std/jaq-json) stays in
@@ -54,12 +53,13 @@ strsim = "0.11"
 # ort's build-time ONNX Runtime download. With rustls, hf-hub's ureq client
 # uses the process-default provider (overslash-tls: aws-lc-rs, hybrid
 # X25519MLKEM768 first) instead of the system OpenSSL.
-fastembed = { version = "7", optional = true, default-features = false, features = ["onnx", "image-models", "onig", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls"] }
+fastembed = { version = "8", optional = true, default-features = false, features = ["onnx", "image-models", "onig", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls"] }
 # Builds vendored libpg_query (C toolchain + libclang for bindgen). Kept
 # behind `sql_policy` so the default build never pays for it.
 pg_query = { version = "18", optional = true }
 
 [dev-dependencies]
+proptest = "1"
 tempfile = "3"
 
 [lints]

@@ -109,6 +109,7 @@ impl OrgScope {
         service_instance_id: Uuid,
         access_level: &str,
         auto_approve_level: &str,
+        auto_approve_sensitive: bool,
     ) -> Result<Option<GroupGrantRow>, sqlx::Error> {
         group::add_grant(
             self.db(),
@@ -117,6 +118,7 @@ impl OrgScope {
             service_instance_id,
             access_level,
             auto_approve_level,
+            auto_approve_sensitive,
         )
         .await
     }
@@ -157,6 +159,7 @@ impl OrgScope {
         group_id: Uuid,
         access_level: Option<&str>,
         auto_approve_level: Option<&str>,
+        auto_approve_sensitive: Option<bool>,
     ) -> Result<Option<GroupGrantRow>, sqlx::Error> {
         group::update_grant(
             self.db(),
@@ -165,6 +168,7 @@ impl OrgScope {
             group_id,
             access_level,
             auto_approve_level,
+            auto_approve_sensitive,
         )
         .await
     }

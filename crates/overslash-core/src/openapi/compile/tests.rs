@@ -928,3 +928,73 @@ fn test_action_finds_the_marked_operation() {
     let (key, _) = def.test_action().expect("probe");
     assert_eq!(key, "list_domains");
 }
+
+/// An MCP template whose bearer carries one per-tool secret header reading
+/// `secret`, with `slots` declared under `components.x-overslash-secrets`.
+fn mcp_with_secret_header(secret: &str, slots: serde_json::Value) -> serde_json::Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {"title": "Gateway", "key": "gw_mcp"},
+        "x-overslash-runtime": "mcp",
+        "paths": {},
+        "components": { "x-overslash-secrets": slots },
+        "x-overslash-mcp": {
+            "url": "https://gw.example/mcp",
+            "auth": {
+                "kind": "bearer",
+                "generate": true,
+                "headers": [{
+                    "header": "X-Telegram-Password",
+                    "secret": secret,
+                    "tools": ["pairing_start"]
+                }]
+            },
+            "autodiscover": false,
+            "tools": [{
+                "name": "pairing_start",
+                "risk": "write",
+                "disclose": [{ "label": "Effect", "filter": "\"pairs\"" }],
+                "input_schema": { "type": "object", "properties": {} }
+            }]
+        }
+    })
+}
+
+#[test]
+fn mcp_secret_header_reads_a_declared_instance_slot() {
+    let doc = mcp_with_secret_header(
+        "pw",
+        json!({ "pw": { "label": "Password", "default_secret_name": "pw", "optional": true } }),
+    );
+    let (svc, _) = compile_service(&doc).expect("a header reading a declared slot compiles");
+    // Read by the header, so not dead config — and not an HTTP slot either:
+    // the bearer stays the scalar `secret_name`'s binding.
+    assert!(svc.all_slots().is_empty());
+    let slots = svc.mcp_header_slots();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].key, "pw");
+    assert_eq!(slots[0].label, "Password");
+}
+
+#[test]
+fn mcp_secret_header_must_read_a_declared_slot() {
+    let doc = mcp_with_secret_header("missing", json!({ "pw": { "default_secret_name": "pw" } }));
+    let errs = compile_service(&doc).expect_err("undeclared slot");
+    assert!(
+        errs.iter().any(|e| e.message.contains("does not declare")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn mcp_secret_header_refuses_an_org_slot() {
+    let doc = mcp_with_secret_header(
+        "pw",
+        json!({ "pw": { "default_secret_name": "pw", "source": "org" } }),
+    );
+    let errs = compile_service(&doc).expect_err("org-source slot");
+    assert!(
+        errs.iter().any(|e| e.message.contains("org-source")),
+        "{errs:?}"
+    );
+}

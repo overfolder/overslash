@@ -46,6 +46,7 @@ fn scopes_from_security(security: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn extract_http_action(
     path_key: &str,
     method: &str,
@@ -53,6 +54,7 @@ pub(crate) fn extract_http_action(
     path_level_params: Option<&Value>,
     root_security: Option<&Value>,
     default_additional_properties: bool,
+    default_sensitive: bool,
     sink: &mut HashMap<String, ServiceAction>,
 ) -> Result<(), Vec<ValidationIssue>> {
     let base = format!("paths.{path_key}.{method}");
@@ -181,6 +183,14 @@ pub(crate) fn extract_http_action(
         &mut disclose_errors,
     )
     .unwrap_or(default_additional_properties);
+    // Nearest wins, like `additional_properties` above — an operation may
+    // write `false` to opt a metadata read out of a service marked sensitive.
+    let sensitive = super::parse_sensitive(
+        ext::get(op, Pos::Operation, Ext::Sensitive),
+        &base,
+        &mut disclose_errors,
+    )
+    .unwrap_or(default_sensitive);
     let test = parse_test(
         ext::get(op, Pos::Operation, Ext::Test),
         &base,
@@ -224,6 +234,7 @@ pub(crate) fn extract_http_action(
             request_body,
             test,
             additional_properties,
+            sensitive,
             success,
             subactions,
             // Everything else defaults. Notably `download`: an HTTP action that

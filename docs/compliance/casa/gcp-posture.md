@@ -83,7 +83,7 @@ Operator step: [project-guardrails.md](../../runbooks/project-guardrails.md).
 |---|---|---|---|---|
 | `sslMode` | **`ALLOW_UNENCRYPTED_AND_ENCRYPTED`** | same | `ENCRYPTED_ONLY` (`infra/modules/cloud-sql/main.tf:84`), not applied | **4.1.1** |
 | `requireSsl` | `false` | `false` | unset — superseded by `sslMode` | **4.1.1** |
-| `ipv4Enabled` | **`false`** — private IP on `overslash-prod-vpc` | `true`, public IP, **no authorized networks** | `!use_private_vpc` | 6.2.1 |
+| `ipv4Enabled` | **`false`** — private IP on `overslash-prod-vpc` | `true`, public IP, **no authorized networks** | `cloud_sql_public_ip` (unset = `!use_private_vpc`); dev also gets a private IP on its VPC, not applied | 6.2.1 |
 | `deletionProtectionEnabled` | **`false`** | `false` | `true`, both locks (`:54`, `:62`), not applied | — |
 | `availabilityType` | `ZONAL` | `ZONAL` | `:60` | — |
 | `tier` | `db-f1-micro` | `db-f1-micro` | tfvars | — |
@@ -115,9 +115,13 @@ after the apply; until then the values above are still what is live.
 
 #### Password-policy decision
 
-The two P3 recommendations — `ENABLE_INSTANCE_PASSWORD_POLICY` and
-`ENABLE_USER_PASSWORD_POLICY` — are **declined**, and will stay open in the console on
-purpose. This is the written answer for 1.1.1.
+**Revised 2026-12-26:** `ENABLE_INSTANCE_PASSWORD_POLICY` is now **accepted** in a form our
+own credentials pass — `password_validation_policy` with a minimum length of 24; no complexity, reuse, user-name
+or minimum-change-interval rule, for the reasons below and in the runbook
+([cloud-sql-postgres-18.md](../../runbooks/cloud-sql-postgres-18.md#password-policy); not
+applied yet). `ENABLE_USER_PASSWORD_POLICY` (per-user lockout and expiry) stays
+**declined**, and will stay open in the console on purpose. The original reasoning, which
+still holds for what is declined, is the written answer for 1.1.1:
 
 - **No password prompt is reachable without IAM first.** Production has no public IP;
   dev's has zero authorized networks. The only way to a Postgres handshake is the Cloud

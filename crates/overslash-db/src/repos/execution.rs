@@ -561,7 +561,8 @@ pub(crate) async fn enqueue_from_approval(
 ///
 /// Does not touch `attempts` (only a *lost* lease costs an attempt) and does
 /// not clear `cancel_requested` — a `pending` row can never carry a live cancel
-/// flag, because [`request_cancel`] terminates such a row outright.
+/// flag, because [`request_cancel`] terminates such a row outright and neither
+/// [`release_async`] nor [`requeue_expired_leases`] requeues a flagged one.
 pub(crate) async fn claim_async_batch(
     pool: &PgPool,
     worker_id: &str,
@@ -633,6 +634,12 @@ pub(crate) async fn heartbeat_async(
 /// Called on SIGTERM. `expires_at` is pushed out so a row released near its
 /// queue deadline is not swept to `expired` by [`expire_stale`] before another
 /// worker can take it.
+///
+/// Refuses (`false`) a row with a cancel pending: requeued, it would be claimed
+/// and dialled again for a call the user already cancelled, since the claim does
+/// not look at the flag. The predicate makes "no cancel is pending" and "back to
+/// the queue" one atomic step; the caller finalizes a refused row as cancelled.
+/// `false` also covers a lease that is already gone.
 pub(crate) async fn release_async(
     pool: &PgPool,
     id: Uuid,
@@ -647,7 +654,8 @@ pub(crate) async fn release_async(
                 lease_expires_at = NULL,
                 expires_at = GREATEST(expires_at, now() + make_interval(secs => $3))
           WHERE id = $1 AND worker_id = $2 AND status = 'executing'
-            AND triggered_by IS DISTINCT FROM 'hybrid'",
+            AND triggered_by IS DISTINCT FROM 'hybrid'
+            AND NOT cancel_requested",
         id,
         worker_id,
         queue_ttl_secs as f64,
@@ -827,8 +835,9 @@ pub(crate) async fn fail_async_over_wall(
 /// next heartbeat and finalizes. Returns `None` when the row is already
 /// terminal or is not an async row.
 ///
-/// Terminating a `pending` row here is what guarantees no `pending` row ever
-/// carries a live cancel flag into [`claim_async_batch`].
+/// Terminating a `pending` row here is half of what guarantees no `pending` row
+/// ever carries a live cancel flag into [`claim_async_batch`]; the other half is
+/// that [`release_async`] and [`requeue_expired_leases`] never requeue one.
 pub(crate) async fn request_cancel(
     pool: &PgPool,
     org_id: Uuid,

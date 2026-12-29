@@ -71,6 +71,26 @@ pub async fn instance_template(
     .await
 }
 
+/// The shipped template an instance's template folds down to — see
+/// [`Resolved::root`](crate::services::template_resolve::Resolved::root).
+/// Resolved under the same owner rule as [`instance_template`], so the answer
+/// is about the template the instance's requests are actually built from.
+pub async fn instance_template_root(
+    db: &sqlx::PgPool,
+    registry: &overslash_core::registry::ServiceRegistry,
+    instance: &ServiceInstanceRow,
+) -> Result<Option<String>, AppError> {
+    Ok(crate::services::template_resolve::resolve(
+        db,
+        registry,
+        instance.org_id,
+        instance.owner_identity_id,
+        &instance.template_key,
+    )
+    .await?
+    .root)
+}
+
 /// Resolve the [`ServiceDefinition`] for a template key through the
 /// layered-template fold (user/org/global tiers, derived layers folded over
 /// their base). Thin wrapper over the shared resolver.

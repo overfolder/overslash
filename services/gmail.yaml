@@ -274,6 +274,7 @@ paths:
       operationId: get_message
       summary: "Get message {id} for {userId}"
       risk: read
+      sensitive: true
       scope_param: userId
       security:
         - oauth:
@@ -477,6 +478,7 @@ paths:
       operationId: get_thread
       summary: "Get thread {id} (full conversation) for {userId}"
       risk: read
+      sensitive: true
       scope_param: userId
       security:
         - oauth:
@@ -725,6 +727,7 @@ paths:
       operationId: get_draft
       summary: "Get draft {id} for {userId}"
       risk: read
+      sensitive: true
       scope_param: userId
       security:
         - oauth:

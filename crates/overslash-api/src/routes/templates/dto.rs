@@ -167,6 +167,12 @@ pub(super) struct McpDetail {
     /// `true` when the template has a hard-coded `secret_name`; `false` when
     /// the operator must supply one at instance creation time.
     pub(super) has_default_secret_name: bool,
+    /// `true` when Overslash mints the bearer for an instance that uses the
+    /// template's own `url` (`auth.generate`) — the platform-hosted gateways.
+    /// The create form then needs no secret unless the user names their own
+    /// endpoint.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) generates_session_token: bool,
     /// The OAuth provider key when `auth_kind == "oauth"`; the dashboard
     /// renders a "connect <provider>" affordance. `None` otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +186,13 @@ pub(super) struct McpDetail {
     /// ISO-8601 timestamp of the most recent tools/list sync. `None` if never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) discovered_at: Option<String>,
+    /// Optional per-instance credentials sent in their own header on the
+    /// tools that need them (`x-overslash-mcp.auth.headers`), e.g. the
+    /// Telegram gateway's 2FA password. Bound per instance through
+    /// `credentials[<key>]`; listed apart from `secrets` because on an MCP
+    /// template the scalar `secret_name` is the bearer, not one of these.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) header_secrets: Vec<overslash_core::types::SecretSlot>,
 }
 
 #[derive(Serialize)]
@@ -259,6 +272,11 @@ pub(crate) struct ActionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
     pub(super) risk: DeclaredRisk,
+    /// `x-overslash-sensitive`: the action exposes private data, so it asks a
+    /// human even under an auto-approving grant unless that grant opts into
+    /// sensitive actions. The dashboard marks these with a "Sensitive" pill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sensitive: bool,
     /// MCP tool name when the owning service has `runtime: mcp`; None for HTTP.
     /// The dashboard switches its column layout on this field's presence.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,6 +396,11 @@ pub(super) struct ActionDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) summary: Option<String>,
     pub(super) risk: DeclaredRisk,
+    /// `x-overslash-sensitive`: the action exposes private data, so it asks a
+    /// human even under an auto-approving grant unless that grant opts into
+    /// sensitive actions. The dashboard marks these with a "Sensitive" pill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sensitive: bool,
     pub(super) params: std::collections::HashMap<String, ActionParam>,
     /// The action's scoped params, resolved to `{param, label}` pairs. The
     /// authored `param:label` shorthand is a template-document detail; clients

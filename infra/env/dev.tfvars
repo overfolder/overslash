@@ -86,6 +86,10 @@ cloud_run_max_instances = 3
 
 # Networking — Auth Proxy mode (no VPC connector cost)
 use_private_vpc = false
+# The API's database also gets a private IP on the VPC the gateway database
+# brought. Its public IP stays while use_private_vpc is false; to drop it, set
+# both use_private_vpc = true and cloud_sql_public_ip = false
+# (docs/runbooks/cloud-sql-postgres-18.md).
 
 # Cloud Build
 github_owner  = "overfolder"
@@ -108,6 +112,62 @@ enable_dns    = false
 # is off — overslash.com's zone is not in GCP).
 enable_overfwd = true
 overfwd_domain = "mailbox.dev.overslash.com"
+
+# Shared WhatsApp MCP gateway behind `services/whatsapp.yaml`
+# (docs/runbooks/hosted-gateways.md). Off until the first apply: flip BOTH
+# switches to true. `database = true` creates the shared gateway Cloud SQL
+# instance (private IP, TLS required, db-f1-micro, never stopped at night)
+# with a `whatsapp` database, user and DSN secret, plus the VPC it lives on
+# (no connector). Turning `enabled` back off later keeps the database,
+# so paired sessions survive. Needs a manual
+# `whatsapp.mcp.dev CNAME ghs.googlehosted.com` at the registrar.
+# Cloud Run IAM is on by default (`require_iam`): deploy an API build that
+# sends the ID token before applying, or set `require_iam = false` here.
+hosted_mcp_gateways = {
+  whatsapp = {
+    enabled  = true
+    database = true
+    domain   = "whatsapp.mcp.dev.overslash.com"
+    image    = "angelmanuel/whatsapp-mcp@sha256:ce271a2f5bdb4bafd237b4e8497b1711eaf14a7eeef2cc49edea124358917cc4" # 0.10.2
+    env = {
+      SESSION_IDLE_TTL = "720h"
+      MAX_SESSIONS     = "200"
+      MEDIA_MAX_BYTES  = "104857600"
+      MEDIA_TTL        = "24h"
+      LOCK_WAIT        = "2m"
+      # The image runs as uid 1000 and Cloud Run has no writable /data. Only the
+      # media cache lives here; sessions are in Postgres.
+      DATA_DIR = "/tmp/whatsapp-mcp"
+      # Name shown under "Linked devices" on the phone, unless pairing_start
+      # passes its own device_name.
+      WHATSAPP_DEVICE_NAME = "Overslash"
+    }
+  }
+  # Shared Telegram MCP gateway behind `services/telegram.yaml`: our fork of
+  # fast-mcp-telegram in hosted mode (docs/runbooks/hosted-gateways.md,
+  # "Telegram"). `database = true` adds a `telegram` database and DSN secret on
+  # the same gateway Cloud SQL instance. `telegram.mcp.dev CNAME
+  # ghs.googlehosted.com` exists at the registrar.
+  telegram = {
+    enabled  = true
+    database = true
+    domain   = "telegram.mcp.dev.overslash.com"
+    image    = "angelmanuel/fast-mcp-telegram@sha256:fac9a171f26772aa49d2466944cd5c133ee23afe147e5e28b8efeb9e0fbd707b" # 0.47.1-overslash.2
+    env = {
+      HOSTED_MODE      = "true"
+      SESSION_DIR      = "/tmp/sessions" # Telethon's working copy; sessions are in Postgres
+      MAX_SESSIONS     = "200"
+      SESSION_IDLE_TTL = "720h"
+      LOCK_WAIT        = "2m"
+    }
+    # The deployment's Telegram application (my.telegram.org). Create both
+    # secrets before the apply that adds this entry (runbook, "Telegram").
+    env_secrets = {
+      API_ID   = "overslash-dev-telegram-api-id"
+      API_HASH = "overslash-dev-telegram-api-hash"
+    }
+  }
+}
 
 # Use the prod oversla.sh shortener instead of spinning up a local one.
 # The API key is copied from prod:

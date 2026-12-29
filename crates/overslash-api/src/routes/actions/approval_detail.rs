@@ -201,10 +201,12 @@ mod tests {
             service_scope: Some(ServiceScope {
                 service_key: "github".into(),
                 action_key: "create_issue".into(),
+                permission: None,
                 scope_param: Default::default(),
                 http_verb: None,
             }),
             risk: None,
+            sensitive: false,
             disclose: Vec::new(),
             redact: Vec::new(),
             json_string_params: Default::default(),

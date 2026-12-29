@@ -92,6 +92,31 @@ pub struct StoredCallRequest {
     /// `pagination` is: replay has a URL, not an action to look it up on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub success: Option<String>,
+    /// The caller asked for `deliver: "url"`. `Some` makes the replay mint a
+    /// capability URL for `action` instead of dialling it, exactly as the
+    /// inline call would have. See [`StoredHttpDelivery`].
+    ///
+    /// `None` on rows written before the field existed, which replay buffered
+    /// as they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver: Option<StoredHttpDelivery>,
+}
+
+/// `deliver: "url"` kept with a gated HTTP call.
+///
+/// The URL itself is never stored: it is minted when the call is replayed, so
+/// its lifetime starts when a person has said yes rather than when the agent
+/// asked. What is stored is what the token row describes the fetch with —
+/// fields `StoredCallRequest` only records for OAuth calls, and OAuth calls
+/// cannot be delivered by URL at all.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredHttpDelivery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<Uuid>,
 }
 
 impl StoredCallRequest {
@@ -115,6 +140,7 @@ impl StoredCallRequest {
             timeout_ms,
             pagination,
             success,
+            deliver: None,
         }
     }
 
@@ -138,6 +164,7 @@ impl StoredCallRequest {
             // no `next`, exactly as it did when it was written.
             pagination: None,
             success: None,
+            deliver: None,
         })
     }
 }
@@ -176,6 +203,17 @@ pub struct StoredMcpCall {
     pub service_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_key: Option<String>,
+    /// The caller asked for `deliver: "url"`, and this is the action's
+    /// `x-overslash-download` block naming the object in the tool's result.
+    ///
+    /// Carried for the reason `upload` is: replay has a tool name, not an
+    /// action to look the declaration back up on. The replay runs the tool,
+    /// then mints from its result — at replay time, so the URL's lifetime is
+    /// not spent waiting for the approval. `None` on rows written before the
+    /// field existed, which replay the raw result as they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Boxed only to keep `ReplayPayload`'s variants close in size.
+    pub deliver: Option<Box<overslash_core::types::DownloadSpec>>,
 }
 
 /// Replay payload for a platform-runtime approval. Stored on
@@ -201,6 +239,10 @@ pub struct StoredPlatformCall {
 /// enum would break them. Detection order: platform (explicit
 /// `runtime: "platform"`), then MCP (`tool` key), then HTTP (everything
 /// else / pre-feature shape).
+///
+/// Not boxed: one payload lives per replay, briefly, and boxing the MCP
+/// variant only makes the HTTP one the outlier instead.
+#[allow(clippy::large_enum_variant)]
 pub enum ReplayPayload {
     Http(StoredCallRequest),
     Mcp(StoredMcpCall),
@@ -332,8 +374,49 @@ pub async fn resolve_credential_values(
     action_req: &ActionRequest,
     requester: Uuid,
 ) -> Result<HashMap<String, String>, AppError> {
+    resolve_credentials(state, scope, service_key, action_req, requester)
+        .await
+        .map(|r| r.values)
+}
+
+/// What [`resolve_credentials`] built: the finished values, and which
+/// platform credentials (D39) filled a slot — the request is on that
+/// platform gateway, with its key, so it also takes the gateway's Cloud Run
+/// IAM token when it has one (`serverless_auth`).
+pub struct ResolvedCredentials<'a> {
+    pub values: HashMap<String, String>,
+    pub platform: Vec<&'a crate::config::PlatformCredential>,
+}
+
+impl ResolvedCredentials<'_> {
+    /// On a platform gateway's host, strip any caller- or template-set
+    /// `X-Serverless-Authorization` from `headers`, then add the IAM token of
+    /// each platform gateway this request carries the key of. Every HTTP send
+    /// site calls this after injecting secrets and merging the OAuth header,
+    /// with the injected URL *before* any test-only base override — the one
+    /// the platform credential was pinned against.
+    pub async fn apply_serverless_auth(
+        &self,
+        config: &crate::config::Config,
+        url: &str,
+        headers: &mut HashMap<String, String>,
+    ) -> Result<(), AppError> {
+        crate::services::serverless_auth::apply(config, &self.platform, url, headers).await
+    }
+}
+
+/// [`resolve_credential_values`], also reporting the platform credentials
+/// used. The send paths need both; display-only callers need the values.
+pub async fn resolve_credentials<'a>(
+    state: &'a AppState,
+    scope: &OrgScope,
+    service_key: Option<&str>,
+    action_req: &ActionRequest,
+    requester: Uuid,
+) -> Result<ResolvedCredentials<'a>, AppError> {
     let enc_key = state.config.keyring()?;
     let mut out = HashMap::new();
+    let mut platform_used: Vec<&crate::config::PlatformCredential> = Vec::new();
     // Resolved on first bare name only — the common path never needs it.
     let mut requester_ns: Option<SecretNamespace> = None;
 
@@ -405,6 +488,29 @@ pub async fn resolve_credential_values(
                     )));
                 }
             };
+            let last = candidates.last().expect("at least one candidate");
+            let secret_name = last.name.as_str();
+            // A ref the resolver admitted to the platform rung (`platform_gate`)
+            // is on the platform's own gateway, which has exactly one key: the
+            // platform's. A vault copy of the name cannot be right there, and
+            // must not travel to a host its owner did not choose — so the
+            // platform key comes first, re-checked against the host here, on
+            // every send.
+            if last.ns == SecretNamespace::Org
+                && secret_ref.platform.is_some()
+                && let Some(platform) = state
+                    .config
+                    .platform_credential_pinned(secret_name, &action_req.url)
+            {
+                slot_values.insert(slot.to_string(), platform.value.clone());
+                if !platform_used
+                    .iter()
+                    .any(|c| c.secret_name == platform.secret_name)
+                {
+                    platform_used.push(platform);
+                }
+                continue;
+            }
             let mut found = None;
             for path in &candidates {
                 if let Some(v) = scope.get_current_secret_value(path).await? {
@@ -412,30 +518,9 @@ pub async fn resolve_credential_values(
                     break;
                 }
             }
-            let last = candidates.last().expect("at least one candidate");
-            let secret_name = last.name.as_str();
             let Some(version) = found else {
-                // Nothing in the vault. One rung below it sits the platform
-                // itself, for the services the platform hosts (D39) — the
-                // shared Mailbox Gateway's key, which no org should have to
-                // store. Bound to both the secret name and the host: the URL
-                // is re-checked here, not just at resolve time, so an approval
-                // created against the platform gateway and replayed after the
-                // instance was repointed elsewhere cannot carry the key out.
-                //
-                // Only for the org vault: the platform stands in for an org
-                // default, never for a user's own secret.
-                if let Some(platform) = (last.ns == SecretNamespace::Org)
-                    .then(|| {
-                        state
-                            .config
-                            .platform_credential_for(secret_name, &action_req.url)
-                    })
-                    .flatten()
-                {
-                    slot_values.insert(slot.to_string(), platform.to_string());
-                    continue;
-                }
+                // Nothing in the vault, and the platform rung (above) was not
+                // admitted for this ref or not pinned to this host.
                 return Err(AppError::CredentialMissing {
                     service: service_key.map(str::to_string),
                     secret_name: secret_name.to_string(),
@@ -472,7 +557,10 @@ pub async fn resolve_credential_values(
         out.insert(secret_ref.name.clone(), value);
     }
 
-    Ok(out)
+    Ok(ResolvedCredentials {
+        values: out,
+        platform: platform_used,
+    })
 }
 
 /// Execute a resolved, credential-free `ActionRequest`. The live OAuth
@@ -486,7 +574,7 @@ pub async fn call_action_request(
     auth_header: Option<&AuthHeader>,
 ) -> Result<CallOutcome, AppError> {
     // ── Resolve secrets ──────────────────────────────────────────────
-    let secret_values = resolve_credential_values(
+    let creds = resolve_credentials(
         ctx.state,
         ctx.scope,
         ctx.service_key,
@@ -495,13 +583,16 @@ pub async fn call_action_request(
     )
     .await?;
 
-    let (resolved_url, mut resolved_headers) = inject_secrets(action_req, &secret_values)
+    let (resolved_url, mut resolved_headers) = inject_secrets(action_req, &creds.values)
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     // Send-time merge of the live OAuth credential — the only point where
     // the token and the outgoing request meet.
     if let Some(ah) = auth_header {
         resolved_headers.insert(ah.name.clone(), ah.value.clone());
     }
+    creds
+        .apply_serverless_auth(&ctx.state.config, &resolved_url, &mut resolved_headers)
+        .await?;
     let resolved_url = ctx.state.config.apply_base_overrides(&resolved_url);
     // Staged uploads meet the body at send time, as the credential does above:
     // the stored request names them, and only this line holds their bytes.
@@ -522,6 +613,7 @@ pub async fn call_action_request(
             &action_req.method,
             &resolved_url,
             &resolved_headers,
+            &http_caller::credential_headers(action_req, auth_header),
             wire.or(action_req.body.as_deref()),
             ctx.timeout.duration(),
         )
@@ -575,6 +667,7 @@ pub async fn call_action_request(
         &action_req.method,
         &resolved_url,
         &resolved_headers,
+        &http_caller::credential_headers(action_req, auth_header),
         wire.or(action_req.body.as_deref()),
         ctx.state.config.max_response_body_bytes,
         ctx.timeout.duration(),
@@ -583,9 +676,7 @@ pub async fn call_action_request(
     {
         // An upstream that echoes the credential must not hand it to the
         // caller or the audit capture below — see `credential_scrub`.
-        Ok(result) => {
-            CredentialScrubber::injected(&secret_values, auth_header).scrub_result(result)
-        }
+        Ok(result) => CredentialScrubber::injected(&creds.values, auth_header).scrub_result(result),
         Err(e) => {
             // Transport failures / oversized bodies used to bail with no
             // audit trail at all. Record the attempt with a secret-safe
@@ -676,9 +767,9 @@ pub async fn call_action_request(
 /// the JSON body — so `IntoResponse` never runs and no hint of any wording is
 /// rendered on this path. `false` is the honest value rather than a live one:
 /// replay forces `prefer_stream: false` (the reviewer's connection is not the
-/// original caller's), and `deliver` is not sendable on a replay either, since
-/// `call_approval` takes no request body. If this path ever grows a hint, it
-/// needs its own wording — neither recovery is reachable from here.
+/// original caller's), and a stored `deliver: "url"` never reaches this
+/// function — `stored_call::run_http` mints for it instead of dialling. If this
+/// path ever grows a hint, it needs its own wording.
 fn map_call_error(e: http_caller::CallError, timeout: CallTimeout) -> AppError {
     let offer_prefer_stream = false;
     match e {
@@ -692,11 +783,10 @@ fn map_call_error(e: http_caller::CallError, timeout: CallTimeout) -> AppError {
             content_type,
             limit_bytes,
             offer_prefer_stream,
-            // The replay path has no minted URL to offer either. Minting needs
-            // the resolved `HttpDeferred` context the inline handler builds,
-            // and a gated `deliver: "url"` already hits the buffered cap here
-            // for the same reason (SPEC "Deferred downloads"). Tracked, not
-            // fixed. Like `offer_prefer_stream`, nothing reads this: replay
+            // No URL is offered for an oversized replay. A gated call that
+            // asked for `deliver: "url"` is minted in `stored_call::run_http`
+            // and never dials, so only a caller that did not ask for one gets
+            // here. Like `offer_prefer_stream`, nothing reads this: replay
             // renders through `Display`, never `IntoResponse`.
             download_url: None,
             expires_at: None,

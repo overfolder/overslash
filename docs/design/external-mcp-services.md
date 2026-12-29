@@ -65,7 +65,7 @@ servers that don't support Dynamic Client Registration (e.g. HubSpot).
 MCP server turned out to admit only Marketplace-listed apps, so it now goes
 through the Web API (see DECISIONS, "Slack goes through its Web API").
 
-- `tools[]` is the admin-authored overlay (risk, scope_param, disabled, description/schema overrides).
+- `tools[]` is the admin-authored overlay (risk, scope_param, permission, disabled, description/schema overrides).
 - A template's `discovered_tools[]` may ship in-repo (globals) or be authored; it compiles into the template's action set.
 - Per-**instance** `discovered_tools` are populated by `POST /v1/services/:id/mcp/resync` (see Resync lifecycle) and stored on `service_instances`; they are overlaid onto the compiled template def at every read path that has an instance in scope (actions listing, the call/validate resolver, and visibility-scoped search).
 - Compile merges authored `tools[]` over template `discovered_tools[]` (authored wins per-field) and emits one `ServiceAction` per merged tool; the instance overlay then adds any instance-discovered tool the template doesn't already declare (authored/existing wins). Tools present in YAML but not in `discovered_tools` emit a `mcp_tool_not_discovered` warning (admins can pre-annotate).

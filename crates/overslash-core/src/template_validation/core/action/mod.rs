@@ -4,7 +4,7 @@ use crate::types::{ActionParam, DeclaredRisk, NextStyle, ServiceAction};
 
 use super::sql_policy::check_sql_policy;
 
-fn is_valid_action_key(s: &str) -> bool {
+pub(super) fn is_valid_action_key(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -237,6 +237,20 @@ fn check_test(action: &ServiceAction, action_path: &str, issues: &mut Issues) {
             // read action), not to add anything under `test`. Pointing at
             // `…test.risk` sends the author to a key that does not exist.
             format!("{action_path}.risk"),
+        );
+    }
+
+    // Same reason as the risk rule: a sensitive action never takes the
+    // auto-approve bypass a fresh instance's Myself grant gives reads, so the
+    // probe would come back `pending_approval` instead of a verdict. A service
+    // marked sensitive at `info` opts its probe out with `sensitive: false`.
+    if action.sensitive {
+        issues.err(
+            "test_action_sensitive",
+            "a test action must not be sensitive — the probe runs unattended as soon as a \
+             credential is provided, and a sensitive action always asks a human"
+                .to_string(),
+            format!("{action_path}.sensitive"),
         );
     }
 

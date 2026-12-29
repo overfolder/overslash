@@ -1,6 +1,6 @@
 use super::key::SCOPE_ERROR_LABEL;
 use super::key::{DerivedKey, SuggestedTier};
-use super::matching::{broadening_ladder, derive_keys, parse_derived_key};
+use super::matching::{broadening_ladder, derive_keys, parse_derived_key, unescape_glob};
 
 /// Convert a snake_case action name to human-readable form.
 /// e.g., "create_pull_request" → "Create pull request"
@@ -88,11 +88,11 @@ fn describe_key_named(dk: &DerivedKey, service_label: Option<&str>) -> String {
                     // unprefixed; the label ("Raw HTTP") carries it otherwise.
                     (None, "*") => "Any HTTP request".to_string(),
                     (Some(label), "*") => format!("{label} · Any request"),
-                    (_, host) => prefixed(format!("Any request to {host}")),
+                    (_, host) => prefixed(format!("Any request to {}", unescape_glob(host))),
                 }
             } else {
                 let target = describe_path_glob(&dk.arg).unwrap_or_else(|| dk.arg.clone());
-                prefixed(format!("{} to {}", dk.action, target))
+                prefixed(format!("{} to {}", dk.action, unescape_glob(&target)))
             }
         }
         "secret" => {
@@ -115,21 +115,32 @@ fn describe_key_named(dk: &DerivedKey, service_label: Option<&str>) -> String {
             } else if dk.arg.starts_with('/') {
                 // Service-HTTP key: the arg is a path, so it reads "to", not "on".
                 match describe_path_glob(&dk.arg) {
-                    Some(target) => {
-                        prefixed(format!("{} to {}", humanize_action(&dk.action), target))
-                    }
-                    None => prefixed(format!("{} on {}", humanize_action(&dk.action), dk.arg)),
+                    Some(target) => prefixed(format!(
+                        "{} to {}",
+                        humanize_action(&dk.action),
+                        unescape_glob(&target)
+                    )),
+                    None => prefixed(format!(
+                        "{} on {}",
+                        humanize_action(&dk.action),
+                        unescape_glob(&dk.arg)
+                    )),
                 }
             } else if let Some(ref label) = dk.label {
                 // "Send on recipient=jane@example.com" reads like a bug; the
                 // label is a noun the approver already understands.
                 let value = collapse_alternation(&dk.value);
+                // An escaped value (`\*`, remembered from a call that sent a
+                // literal `*`) is not a glob, so it never reads as "any …".
                 let target = describe_arg_glob(&value, Some(label))
-                    .unwrap_or_else(|| format!("{label} {value}"));
+                    .map(|t| unescape_glob(&t))
+                    .unwrap_or_else(|| format!("{label} {}", unescape_glob(&value)));
                 prefixed(format!("{} on {}", humanize_action(&dk.action), target))
             } else {
                 let arg = collapse_alternation(&dk.arg);
-                let target = describe_arg_glob(&arg, None).unwrap_or_else(|| arg.clone());
+                let target = describe_arg_glob(&arg, None)
+                    .map(|t| unescape_glob(&t))
+                    .unwrap_or_else(|| unescape_glob(&arg));
                 prefixed(format!("{} on {}", humanize_action(&dk.action), target))
             }
         }

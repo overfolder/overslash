@@ -209,6 +209,7 @@ paths:
       summary: Read recent messages in {channel}
       description: Read a channel's messages, newest first.
       risk: read
+      sensitive: true
       scope_param: channel
       security:
         - oauth: [channels:history, groups:history]
@@ -262,6 +263,7 @@ paths:
       summary: Read the thread {ts} in {channel}
       description: Read a thread. The parent message comes first.
       risk: read
+      sensitive: true
       scope_param: channel
       security:
         - oauth: [channels:history, groups:history]
@@ -360,6 +362,7 @@ paths:
       operationId: search_messages
       summary: Search Slack messages matching {query}
       risk: read
+      sensitive: true
       security:
         - oauth: [search:read]
       # The one Slack method that pages by ordinal rather than cursor, and it

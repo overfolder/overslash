@@ -136,10 +136,33 @@
 	// leaving the field blank inherits it, so the URL is not "required".
 	const layerDefaults = $derived(selectedDetail?.instance_defaults);
 	const inheritedUrl = $derived(layerDefaults?.url);
+	// The platform-hosted gateways mint each instance's token themselves, as
+	// long as the instance keeps the template's own endpoint. Naming another
+	// one — or inheriting an org layer's — means it's somebody's own server,
+	// whose token only its operator has. Mirrors `kernel_create_service`.
+	const mcpGeneratesToken = $derived(
+		isMcp &&
+			selectedDetail?.mcp?.auth_kind === 'bearer' &&
+			selectedDetail?.mcp?.generates_session_token === true &&
+			!urlInput.trim() &&
+			!inheritedUrl
+	);
+	// Optional per-instance credentials an MCP template sends in their own
+	// header (the Telegram gateway's 2FA password). Bound through
+	// `credentials`, alongside — never instead of — the bearer.
+	const mcpHeaderSlots = $derived(
+		isMcp ? ((selectedDetail?.mcp?.header_secrets ?? []) as SecretSlot[]) : []
+	);
+	$effect(() => {
+		for (const s of mcpHeaderSlots) {
+			if (credentialValues[s.key] === undefined) credentialValues[s.key] = '';
+		}
+	});
 	const mcpNeedsSecret = $derived(
 		isMcp &&
 		selectedDetail?.mcp?.auth_kind === 'bearer' &&
-		!selectedDetail?.mcp?.has_default_secret_name
+		!selectedDetail?.mcp?.has_default_secret_name &&
+		!mcpGeneratesToken
 	);
 
 	// Every template's endpoint and config pins are overridable per instance.
@@ -358,7 +381,7 @@
 	$effect(() => {
 		if (step !== 'configure') return;
 		if (secretsLoaded) return;
-		if (!((usesSecret && !usesOAuth) || mcpNeedsSecret)) return;
+		if (!((usesSecret && !usesOAuth) || mcpNeedsSecret || mcpHeaderSlots.length > 0)) return;
 		secretsLoaded = true;
 		secretsLoading = true;
 		// Suggest only what a new binding may name: the creator's own vault as
@@ -604,9 +627,20 @@
 			// Per-scheme bindings ride the `credentials` map (the server mirrors
 			// the legacy scalar); the scalar `secret_name` is only sent for the
 			// paths still editing it directly (MCP bearer, pre-scheme APIs).
+			// A value typed for an MCP header credential with no vault name
+			// lands under the slot's default name — never the bearer's.
+			for (const s of mcpHeaderSlots) {
+				if ((credentialValues[s.key] ?? '') && !(credentialsInput[s.key] ?? '').trim()) {
+					credentialsInput[s.key] = s.default_secret_name || s.key;
+				}
+			}
 			const cleanedCredentials = cleanServiceMap(credentialsInput);
+			const mcpHeaderCredentials = Object.keys(cleanedCredentials).some((k) =>
+				mcpHeaderSlots.some((s) => s.key === k)
+			);
 			const sendCredentials =
-				schemeKeyed && !usesOAuth && Object.keys(cleanedCredentials).length > 0;
+				((schemeKeyed && !usesOAuth) || mcpHeaderCredentials) &&
+				Object.keys(cleanedCredentials).length > 0;
 			const cleanedConfig = cleanServiceMap(configInput);
 			const sendConfig = Object.keys(cleanedConfig).length > 0;
 
@@ -633,7 +667,10 @@
 				auth_mode: hasModeChoice ? activeMode?.key : undefined,
 				connection_id: connectionId || undefined,
 				credentials: sendCredentials ? cleanedCredentials : undefined,
-				secret_name: !sendCredentials ? secretName.trim() || undefined : undefined,
+				// On an MCP template the scalar is the bearer, so it rides
+				// along with any header credentials in the map.
+				secret_name:
+					!sendCredentials || isMcp ? secretName.trim() || undefined : undefined,
 				config: sendConfig ? cleanedConfig : undefined,
 				url: urlInput.trim() || undefined,
 				verify: selectedDetail.test_action ? true : undefined,
@@ -1187,6 +1224,9 @@
 									{#if g.auto_approve_level !== 'none'}
 										<span class="grant-meta">auto-approve {g.auto_approve_level}</span>
 									{/if}
+									{#if g.auto_approve_sensitive}
+										<span class="grant-meta">sensitive</span>
+									{/if}
 									{#if groupById.get(g.group_id)?.is_member === false}
 										<span class="grant-warn">you're not a member</span>
 									{/if}
@@ -1406,6 +1446,31 @@
 					{:else}
 						<small>Pick an existing secret from your vault, or type a new name to use later.</small>
 					{/if}
+				</div>
+			{:else if mcpGeneratesToken}
+				<p class="hosted-hint" data-testid="new-service-hosted-hint">
+					Hosted by Overslash. A private session token is created for this service and kept in
+					your vault. To use your own server instead, set its URL under “Show more options”.
+				</p>
+			{/if}
+
+			{#if mcpHeaderSlots.length > 0}
+				<div class="mcp-header-secrets" data-testid="new-service-header-secrets">
+					<ServiceCredentials
+						slots={mcpHeaderSlots}
+						bind:credentials={credentialsInput}
+						available={availableSecrets}
+						loading={secretsLoading}
+						idPrefix="new-service-header-cred"
+					/>
+					{#each mcpHeaderSlots as slot (slot.key)}
+						<SecretValueField
+							bind:value={credentialValues[slot.key]}
+							label={`${credentialLabel(slot)} value (optional)`}
+							placeholder="Paste a new value — stored in your vault, never shown to agents"
+							disabled={submitting}
+						/>
+					{/each}
 				</div>
 			{/if}
 
@@ -1691,6 +1756,11 @@
 	.field small {
 		color: var(--color-text-muted);
 		font-size: 0.75rem;
+	}
+	.hosted-hint {
+		margin: 0;
+		font-size: 0.8rem;
+		color: var(--color-text-muted);
 	}
 	.cred-source {
 		margin: 0;

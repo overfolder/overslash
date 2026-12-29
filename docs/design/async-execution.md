@@ -189,6 +189,10 @@ A SIGTERM listener flips a `watch` channel; the worker stops claiming and
 releases in-flight leases within a 3s budget. It never waits for the *job* — an
 async job may legitimately have minutes left.
 
+A job with a cancel pending is the exception: the release refuses it and the
+worker finalizes it as `cancelled`. Requeued, it would be claimed and dialled
+again before any heartbeat could observe the flag.
+
 Deliberately **not** wired into `axum::serve(...).with_graceful_shutdown(...)`.
 Draining HTTP means waiting on `/v1/events/stream` responses designed to stay
 open 30s, which cannot finish inside Cloud Run's ~10s window — so it would end

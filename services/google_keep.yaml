@@ -105,6 +105,7 @@ paths:
       operationId: get_note
       summary: "Get note {noteId}"
       risk: read
+      sensitive: true
       scope_param: noteId
     delete:
       operationId: delete_note

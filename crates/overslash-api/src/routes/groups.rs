@@ -27,7 +27,7 @@ use crate::{
 use overslash_core::permissions::AccessLevel;
 
 use crate::services::group_ceiling::{
-    bound_auto_approve, map_grant_constraint, resolve_auto_approve,
+    bound_auto_approve, bound_auto_approve_sensitive, map_grant_constraint, resolve_auto_approve,
 };
 
 pub fn router() -> Router<AppState> {
@@ -79,6 +79,10 @@ struct AddGrantRequest {
     /// `false` => `"none"`. Ignored when `auto_approve_level` is present.
     #[serde(default)]
     auto_approve_reads: Option<bool>,
+    /// Whether the auto-approve level also covers actions marked
+    /// `x-overslash-sensitive`. Omitted means `false`; `true` needs a level.
+    #[serde(default)]
+    auto_approve_sensitive: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +94,9 @@ struct PatchGrantRequest {
     /// DEPRECATED alias — see [`AddGrantRequest::auto_approve_reads`].
     #[serde(default)]
     auto_approve_reads: Option<bool>,
+    /// See [`AddGrantRequest::auto_approve_sensitive`]. Omitted leaves it.
+    #[serde(default)]
+    auto_approve_sensitive: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +159,9 @@ struct GroupGrantResponse {
     /// DEPRECATED — `auto_approve_level != "none"`. Kept for one release so
     /// existing callers keep working; read `auto_approve_level` instead.
     auto_approve_reads: bool,
+    /// Whether `auto_approve_level` also covers `x-overslash-sensitive`
+    /// actions. Always `false` when the level is `"none"`.
+    auto_approve_sensitive: bool,
     created_at: String,
 }
 
@@ -405,6 +415,8 @@ async fn add_grant(
     let requested_auto =
         resolve_auto_approve(req.auto_approve_level.as_deref(), req.auto_approve_reads)?.flatten();
     let auto_level = bound_auto_approve(access, requested_auto, true)?;
+    let auto_sensitive =
+        bound_auto_approve_sensitive(auto_level, req.auto_approve_sensitive)?.unwrap_or(false);
     let auto_level = AccessLevel::render_auto(auto_level);
 
     // Verify group exists and belongs to org
@@ -457,6 +469,7 @@ async fn add_grant(
             req.service_instance_id,
             &req.access_level,
             auto_level,
+            auto_sensitive,
         )
         .await
         .map_err(|e| match &e {
@@ -482,6 +495,7 @@ async fn add_grant(
                 "service_name": &svc.name,
                 "access_level": &req.access_level,
                 "auto_approve_level": auto_level,
+                "auto_approve_sensitive": auto_sensitive,
             }),
             description: None,
             ip_address: ip.0.as_deref(),
@@ -496,6 +510,7 @@ async fn add_grant(
         access_level: grant_row.access_level,
         auto_approve_level: grant_row.auto_approve_level,
         auto_approve_reads: grant_row.auto_approve_reads,
+        auto_approve_sensitive: grant_row.auto_approve_sensitive,
         created_at: fmt_time(grant_row.created_at),
     }))
 }
@@ -519,6 +534,7 @@ async fn list_grants(
                 access_level: r.access_level,
                 auto_approve_level: r.auto_approve_level,
                 auto_approve_reads: r.auto_approve_reads,
+                auto_approve_sensitive: r.auto_approve_sensitive,
                 created_at: fmt_time(r.created_at),
             })
             .collect(),
@@ -608,6 +624,7 @@ async fn update_grant(
     if req.access_level.is_none()
         && req.auto_approve_level.is_none()
         && req.auto_approve_reads.is_none()
+        && req.auto_approve_sensitive.is_none()
     {
         return Err(AppError::BadRequest("no fields to update".into()));
     }
@@ -677,6 +694,9 @@ async fn update_grant(
         .unwrap_or_else(|| AccessLevel::parse_auto(&current.auto_approve_level).flatten());
     let auto_level =
         bound_auto_approve(effective_access, effective_auto, requested_auto.is_some())?;
+    // Explicit `true` against a resulting `none` is a 400; a stored `true` the
+    // patch merely leaves behind is clamped off by the UPDATE instead.
+    let auto_sensitive = bound_auto_approve_sensitive(auto_level, req.auto_approve_sensitive)?;
     let auto_level = AccessLevel::render_auto(auto_level);
 
     // Always write the resolved level, never `None` — that's what makes the
@@ -687,6 +707,7 @@ async fn update_grant(
             group_id,
             req.access_level.as_deref(),
             Some(auto_level),
+            auto_sensitive,
         )
         .await
         .map_err(map_grant_constraint)?
@@ -712,6 +733,7 @@ async fn update_grant(
                 "service_name": &svc.name,
                 "access_level": req.access_level,
                 "auto_approve_level": auto_level,
+                "auto_approve_sensitive": grant_row.auto_approve_sensitive,
             }),
             description: None,
             ip_address: ip.0.as_deref(),
@@ -726,6 +748,7 @@ async fn update_grant(
         access_level: grant_row.access_level,
         auto_approve_level: grant_row.auto_approve_level,
         auto_approve_reads: grant_row.auto_approve_reads,
+        auto_approve_sensitive: grant_row.auto_approve_sensitive,
         created_at: fmt_time(grant_row.created_at),
     }))
 }

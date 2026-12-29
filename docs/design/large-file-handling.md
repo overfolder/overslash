@@ -137,10 +137,13 @@ worse than none — the agent would fetch it and believe it complete.
 
 The approval-replay path renders no hint at all: it surfaces the error through
 `AppError`'s `Display` impl (`"response too large"`) rather than
-`IntoResponse`, so the JSON body — `hint` included — is never built. Neither
-recovery is reachable there anyway; replay forces `prefer_stream: false` and
-`POST /v1/approvals/{id}/call` takes no request body to carry `deliver`, and
-for the same reason it mints no `download_url`.
+`IntoResponse`, so the JSON body — `hint` included — is never built, and no
+`download_url` is minted at the point of failure. Replay forces
+`prefer_stream: false`. A gated call that asked for `deliver: "url"` never
+gets here: the flag is stored with the approval (`StoredCallRequest.deliver`,
+`StoredMcpCall.deliver`) and the replay mints a URL instead of buffering —
+at replay time, so the URL's lifetime is not spent waiting for the approval.
+Only a gated call that did not ask for one can hit the cap on replay.
 
 Note what does **not** help here: a jq `filter` runs on an already-buffered
 body, so an oversized response fails before it ever executes. The remedies are

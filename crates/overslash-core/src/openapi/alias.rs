@@ -47,6 +47,10 @@ pub(super) const MCP_TOOL_ALIASES: &[Alias] = &[
         canonical: "x-overslash-scope_param",
     },
     Alias {
+        alias: "permission",
+        canonical: "x-overslash-permission",
+    },
+    Alias {
         alias: "disclose",
         canonical: "x-overslash-disclose",
     },
@@ -90,6 +94,10 @@ pub(super) const MCP_TOOL_ALIASES: &[Alias] = &[
         alias: "additional-properties",
         canonical: "x-overslash-additional-properties",
     },
+    Alias {
+        alias: "sensitive",
+        canonical: "x-overslash-sensitive",
+    },
 ];
 
 pub(super) const INFO_ALIASES: &[Alias] = &[
@@ -116,6 +124,10 @@ pub(super) const INFO_ALIASES: &[Alias] = &[
     Alias {
         alias: "additional-properties",
         canonical: "x-overslash-additional-properties",
+    },
+    Alias {
+        alias: "sensitive",
+        canonical: "x-overslash-sensitive",
     },
     Alias {
         alias: "success",
@@ -167,6 +179,10 @@ pub(super) const OPERATION_ALIASES: &[Alias] = &[
     Alias {
         alias: "additional-properties",
         canonical: "x-overslash-additional-properties",
+    },
+    Alias {
+        alias: "sensitive",
+        canonical: "x-overslash-sensitive",
     },
     Alias {
         alias: "success",

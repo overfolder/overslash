@@ -757,3 +757,244 @@ async fn redemption_is_audited() {
             .unwrap_or(0);
     assert_eq!(downloaded, 1, "redemption should write an audit row");
 }
+
+// ── Gated calls ──────────────────────────────────────────────────────────
+//
+// `deliver: "url"` used to be lost on the approval: the replay ran buffered
+// and, for anything past the cap, failed outright. The flag now travels with
+// the approval and the URL is minted when the approved call is replayed.
+
+/// Like [`setup`], but the agent holds no `http:**` rule, so every raw-HTTP
+/// call it makes files an approval. Returns the admin key too, to resolve it.
+async fn setup_gated(
+    pool: sqlx::PgPool,
+) -> (
+    String,
+    String,
+    String,
+    uuid::Uuid,
+    reqwest::Client,
+    std::net::SocketAddr,
+) {
+    let mock_addr = common::start_mock().await;
+    let (api_addr, client) = common::start_api_with_body_limit(pool, 1024).await;
+    let base = format!("http://{api_addr}");
+    // Unseeded: the default agent self-setup would let the call through.
+    let (_org_id, ident_id, api_key, admin_key) =
+        common::bootstrap_org_identity_no_seed(&base, &client).await;
+    // A call that injects a secret is what files the approval; the secret lives
+    // in the agent's own user vault, where inline secrets resolve.
+    let resp = client
+        .put(format!("{base}/v1/secrets/tk"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&json!({"value": "v"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "secret: {}", resp.status());
+    (base, api_key, admin_key, ident_id, client, mock_addr)
+}
+
+/// File a gated raw-HTTP call and approve it. Returns the approval id.
+async fn gate_and_allow(
+    base: &str,
+    client: &reqwest::Client,
+    api_key: &str,
+    admin_key: &str,
+    body: serde_json::Value,
+) -> String {
+    let resp = client
+        .post(format!("{base}/v1/actions/call"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 202, "expected pending_approval");
+    let pending: serde_json::Value = resp.json().await.unwrap();
+    let approval_id = pending["approval_id"].as_str().unwrap().to_string();
+
+    let resp = client
+        .post(format!("{base}/v1/approvals/{approval_id}/resolve"))
+        .header("Authorization", format!("Bearer {admin_key}"))
+        .json(&json!({"resolution": "allow"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "resolve: {:?}", resp.text().await);
+    approval_id
+}
+
+/// The descriptor a replayed call left on its execution row.
+fn descriptor_of(execution: &serde_json::Value) -> serde_json::Value {
+    assert_eq!(execution["status"], "executed", "{execution}");
+    serde_json::from_str(execution["result"]["body"].as_str().expect("body")).unwrap()
+}
+
+#[tokio::test]
+async fn approved_deliver_url_call_returns_a_download_url_that_serves_the_bytes() {
+    let pool = common::test_pool().await;
+    let (base, api_key, admin_key, _ident, client, mock_addr) = setup_gated(pool).await;
+
+    let approval_id = gate_and_allow(
+        &base,
+        &client,
+        &api_key,
+        &admin_key,
+        json!({
+            "service": "http",
+            "method": "GET",
+            "url": format!("http://{mock_addr}/large-file?size=102400"),
+            "secrets": [{"name": "tk", "inject_as": "header", "header_name": "X-Auth"}],
+            "deliver": "url",
+        }),
+    )
+    .await;
+
+    let resp = client
+        .post(format!("{base}/v1/approvals/{approval_id}/call"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    let descriptor = descriptor_of(&body["execution"]);
+    let url = descriptor["download_url"].as_str().expect("download_url");
+    assert!(
+        url.starts_with(&base),
+        "descriptor url should be ours: {url}"
+    );
+    assert!(descriptor["expires_at"].as_str().is_some());
+
+    // 100 KB, past the 1 KB buffer cap a buffered replay would have hit.
+    let file = client.get(url).send().await.unwrap();
+    assert_eq!(file.status(), 200);
+    let bytes = file.bytes().await.unwrap();
+    assert_eq!(bytes.len(), 102400);
+    assert!(bytes.iter().all(|&b| b == 0xAB));
+}
+
+/// Auto-call on approve replays without the agent, so the URL has to come
+/// back on the execution row the agent polls.
+#[tokio::test]
+async fn auto_called_deliver_url_approval_leaves_the_url_on_the_execution() {
+    let pool = common::test_pool().await;
+    let (base, api_key, admin_key, ident_id, client, mock_addr) = setup_gated(pool).await;
+    let resp = client
+        .patch(format!(
+            "{base}/v1/identities/{ident_id}/auto-call-on-approve"
+        ))
+        .header("Authorization", format!("Bearer {admin_key}"))
+        .json(&json!({"enabled": true}))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+
+    let approval_id = gate_and_allow(
+        &base,
+        &client,
+        &api_key,
+        &admin_key,
+        json!({
+            "service": "http",
+            "method": "GET",
+            "url": format!("http://{mock_addr}/large-file?size=4096"),
+            "secrets": [{"name": "tk", "inject_as": "header", "header_name": "X-Auth"}],
+            "deliver": "url",
+        }),
+    )
+    .await;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let execution = loop {
+        let exec: serde_json::Value = client
+            .get(format!("{base}/v1/approvals/{approval_id}/execution"))
+            .header("Authorization", format!("Bearer {api_key}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if matches!(exec["status"].as_str(), Some("executed" | "failed")) {
+            break exec;
+        }
+        assert!(std::time::Instant::now() < deadline, "no execution: {exec}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(execution["triggered_by"], "auto");
+    let descriptor = descriptor_of(&execution);
+    let file = client
+        .get(descriptor["download_url"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(file.status(), 200);
+    assert_eq!(file.bytes().await.unwrap().len(), 4096);
+}
+
+/// Without `deliver`, an approved call replays buffered as it always has.
+#[tokio::test]
+async fn approved_call_without_deliver_still_replays_buffered() {
+    let pool = common::test_pool().await;
+    let (base, api_key, admin_key, _ident, client, mock_addr) = setup_gated(pool).await;
+
+    let approval_id = gate_and_allow(
+        &base,
+        &client,
+        &api_key,
+        &admin_key,
+        json!({
+            "service": "http",
+            "method": "GET",
+            "url": format!("http://{mock_addr}/large-file?size=512"),
+            "secrets": [{"name": "tk", "inject_as": "header", "header_name": "X-Auth"}],
+        }),
+    )
+    .await;
+
+    let body: serde_json::Value = client
+        .post(format!("{base}/v1/approvals/{approval_id}/call"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let exec = &body["execution"];
+    assert_eq!(exec["status"], "executed", "{exec}");
+    assert_eq!(exec["result"]["status_code"], 200);
+    assert!(
+        !exec["result"]["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("download_url"),
+        "no URL is minted unless asked for: {exec}"
+    );
+}
+
+/// A `deliver: "url"` the mint could never honour is refused before an
+/// approval exists — not after a person has approved it.
+#[tokio::test]
+async fn undeliverable_gated_call_is_refused_before_the_approval() {
+    let pool = common::test_pool().await;
+    let (base, api_key, _admin_key, _ident, client, mock_addr) = setup_gated(pool).await;
+
+    let resp = client
+        .post(format!("{base}/v1/actions/call"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&json!({
+            "service": "http",
+            "method": "GET",
+            "url": format!("http://{mock_addr}/large-file?size=10"),
+            "headers": {"Authorization": "Bearer plaintext"},
+            "deliver": "url",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400, "{:?}", resp.text().await);
+}

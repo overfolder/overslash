@@ -189,6 +189,7 @@ paths:
       operationId: get_message
       summary: Get a single mail message
       risk: read
+      sensitive: true
       security:
         - oauth:
             - https://graph.microsoft.com/Mail.Read

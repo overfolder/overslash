@@ -679,6 +679,10 @@ export interface ActionSummary {
    *  both jobs, in which case `description` is already short. */
   summary?: string;
   risk: string;
+  /** `x-overslash-sensitive`: reads private data, so it asks a human even
+   *  under an auto-approving grant unless that grant opts into sensitive
+   *  actions. Absent when not marked. */
+  sensitive?: boolean;
   /** MCP tool name when the owning service has `runtime: mcp`. Absent for HTTP. */
   mcp_tool?: string;
   /** MCP outputSchema (JSON Schema), when the tool declares one. */
@@ -742,6 +746,8 @@ export interface McpDetail {
   auth_kind: 'none' | 'bearer' | 'oauth';
   /** `true` when the template has a hard-coded `secret_name`; `false` means the operator must supply one at instance creation. */
   has_default_secret_name: boolean;
+  /** `true` when Overslash mints the bearer for an instance that keeps the template's own URL — a platform-hosted, multi-tenant gateway. The form then asks for no secret unless the user names their own endpoint. */
+  generates_session_token?: boolean;
   /** OAuth provider key when `auth_kind === 'oauth'` (D24); drives the connect affordance. */
   provider?: string;
   /** Superset OAuth scopes requested at connect time when `auth_kind === 'oauth'`. */
@@ -749,6 +755,13 @@ export interface McpDetail {
   autodiscover: boolean;
   /** ISO-8601 of the most recent `tools/list` sync; absent until first resync. */
   discovered_at?: string;
+  /**
+   * Optional per-instance credentials the template sends in their own header
+   * on the tools that need them (`x-overslash-mcp.auth.headers`), e.g. the
+   * Telegram gateway's 2FA password. Bound via `credentials[key]`, never via
+   * `secret_name` (that is the bearer on an MCP template).
+   */
+  header_secrets?: SecretSlot[];
 }
 
 /** One free-form argument row in the API Explorer, for an action whose
@@ -824,6 +837,9 @@ export interface ServiceGroupRef {
   auto_approve_level: string;
   /** @deprecated derived from `auto_approve_level !== 'none'`. */
   auto_approve_reads: boolean;
+  /** Whether the auto-approve level also covers actions marked sensitive.
+   *  Always `false` while the level is `"none"`. */
+  auto_approve_sensitive: boolean;
 }
 
 /** Derived from the bound connection's scopes vs. the template's per-action

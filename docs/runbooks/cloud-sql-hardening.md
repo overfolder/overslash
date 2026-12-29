@@ -10,6 +10,10 @@
 | `cloudsql.enable_pgaudit` | `on` | 6.7.1 |
 | `pgaudit.log` | `ddl,role` | 6.7.1 |
 | `cloudsql.pgaudit_mask_literals` | `on` | 6.7.1 |
+| `password_validation_policy` (min length 24) | on | 1.1.1 |
+
+The Postgres 18 upgrade, the dev private IP and the password policy have their own page:
+[cloud-sql-postgres-18.md](cloud-sql-postgres-18.md).
 
 Infra is never auto-applied. This page is the human half.
 
@@ -27,7 +31,7 @@ mode. Every client we run goes through one:
 | Humans | `bin/db-shell.sh` → local `cloud-sql-proxy`. psql's `sslmode=disable` there is the loopback hop to the proxy; the proxy → instance hop is TLS |
 
 Nothing connects to an instance IP directly. Prod has no public IP; dev has one with zero
-authorized networks. If someone does add a temporary authorized network on dev, `psql` and
+authorized networks, and a private IP on its VPC that nothing uses yet. If someone does add a temporary authorized network on dev, `psql` and
 sqlx default to `sslmode=prefer` and negotiate TLS, so that still works — only an explicit
 `sslmode=disable` is refused.
 
@@ -96,8 +100,9 @@ bq --project_id=overslash query --use_legacy_sql=false \
   and are visible now.
 - Recommender re-evaluates on its own schedule. After a day or two, re-run the scan in
   [gcp-posture.md](../compliance/casa/gcp-posture.md): `REQUIRE_SSL` and
-  `ENABLE_DATABASE_AUDITING` should be gone. The two password-policy recommendations will
-  remain — they are declined on purpose; see that page.
+  `ENABLE_DATABASE_AUDITING` should be gone. `ENABLE_INSTANCE_PASSWORD_POLICY` goes once
+  the password policy is applied; `ENABLE_USER_PASSWORD_POLICY` remains, declined on
+  purpose — see that page.
 
 ## Deleting an instance now
 

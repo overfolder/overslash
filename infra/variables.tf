@@ -195,6 +195,12 @@ variable "use_private_vpc" {
   default     = false
 }
 
+variable "cloud_sql_public_ip" {
+  description = "Keep a public IP on the API's Cloud SQL instance. Unset = !use_private_vpc. It gets a private IP whenever the deployment has a VPC; false drops the public one, and needs use_private_vpc so the API and jobs reach the private one through the connector. False also turns on the sql.managed.restrictPublicIp org policy."
+  type        = bool
+  default     = null
+}
+
 variable "enable_google_directory_sync" {
   description = "Google Workspace Directory group sync: create the instance's directory service account and the Secret Manager secret its JSON key lives in, enable the Admin SDK API, and feed the key to the API as OVERSLASH_GOOGLE_DIRECTORY_SA_KEY. Populate the secret (docs/runbooks/google-directory.md) BEFORE enabling — the API refuses to boot on a key that does not parse."
   type        = bool
@@ -484,6 +490,132 @@ variable "template_vars" {
   default     = {}
 }
 
+# --- Platform-hosted MCP gateways (docs/design/hosted-runtimes.md, Phase 0) ---
+#
+# The shared multi-tenant WhatsApp / Telegram servers behind
+# `services/whatsapp.yaml` and `services/telegram.yaml`. Each enabled entry
+# deploys one Cloud Run service, generates its gateway key, and wires the API:
+# the platform credential `<key>_gateway_key` pinned to `domain`, and the
+# template variable `<KEY>_MCP_URL = https://<domain>/mcp`. Leave an entry out
+# (or set `enabled = false`) and that template stays "bring your own server",
+# exactly as before.
+#
+# `require_iam` (default `true`) puts Cloud Run IAM in front of the gateway:
+# only the API's service account may invoke it, with a Google-signed ID token
+# for `https://<domain>` in `X-Serverless-Authorization`, so Google rejects
+# anonymous traffic before it reaches the container. `X-Gateway-Key` stays.
+# Needs an API build that sends the token — see the rollout order in
+# docs/runbooks/hosted-gateways.md. `false` is the rollback: public ingress
+# again, guarded by the gateway key alone.
+#
+# `database = true` gives the gateway its own database and user on the shared
+# gateway Cloud SQL instance (modules/cloud-sql-gateways) and injects the DSN
+# as `database_env`. The database follows `database`, not `enabled`: turning a
+# gateway off keeps its tenants' sessions, and turning it back on resumes them.
+variable "hosted_mcp_gateways" {
+  description = "Hosted runtime key (`whatsapp`, `telegram`) → its platform-hosted gateway. See docs/runbooks/hosted-gateways.md."
+  type = map(object({
+    # On/off switch for the gateway service, its identity, key and API wiring.
+    enabled = optional(bool, true)
+    # Cloud Run IAM in front of the gateway (API's service account only).
+    require_iam = optional(bool, true)
+    # Provision a database on the shared gateway instance (kept while off).
+    database     = optional(bool, false)
+    database_env = optional(string, "DATABASE_URL")
+    # Digest-pinned. Relative to the Docker Hub mirror unless `image_from_docker_hub = false`.
+    image                 = string
+    image_from_docker_hub = optional(bool, true)
+    domain                = string
+    port                  = optional(number, 8080)
+    probe_path            = optional(string, "/healthz")
+    key_env               = optional(string, "GATEWAY_KEY")
+    env                   = optional(map(string), {})
+    env_secrets           = optional(map(string), {})
+    cpu                   = optional(string, "1")
+    # Media is cached on the instance's in-memory disk even with Postgres;
+    # budget it here and cap it with env MEDIA_MAX_BYTES / MEDIA_TTL.
+    memory        = optional(string, "1Gi")
+    min_instances = optional(number, 1)
+    max_instances = optional(number, 1)
+    concurrency   = optional(number, 40)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.hosted_mcp_gateways) : contains(["whatsapp", "telegram"], k)])
+    error_message = "hosted_mcp_gateways keys must be hosted runtimes a shipped template reads: whatsapp, telegram."
+  }
+
+  validation {
+    condition     = alltrue([for g in values(var.hosted_mcp_gateways) : can(regex("@sha256:[0-9a-f]{64}$", g.image))])
+    error_message = "Every hosted_mcp_gateways image must be digest-pinned (…@sha256:<64 hex chars>)."
+  }
+
+  # whatsapp-mcp-docker keeps device keys and the session registry in SQLite
+  # under /data without DATABASE_URL, and Cloud Run's disk is wiped on every
+  # restart: every tenant would re-pair after each deploy.
+  validation {
+    condition = !try(var.hosted_mcp_gateways["whatsapp"].enabled, false) || (
+      try(var.hosted_mcp_gateways["whatsapp"].database, false)
+      ? try(var.hosted_mcp_gateways["whatsapp"].database_env, "DATABASE_URL") == "DATABASE_URL"
+      : contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env_secrets, {})), "DATABASE_URL")
+    )
+    error_message = "hosted_mcp_gateways.whatsapp needs Postgres: set `database = true` (shared gateway instance) or env_secrets.DATABASE_URL. Without it every session is lost on restart."
+  }
+
+  validation {
+    condition = alltrue([
+      for g in values(var.hosted_mcp_gateways) : !(g.database && contains(keys(g.env_secrets), g.database_env))
+    ])
+    error_message = "A hosted_mcp_gateways entry with `database = true` must not also set its database_env in env_secrets."
+  }
+
+  # Deleted instances close their session (`release_tool`), but a token that
+  # is never used again (an abandoned pairing) only goes away through the
+  # gateway's own sweep; unset, it holds a MAX_SESSIONS slot forever.
+  validation {
+    condition     = !try(var.hosted_mcp_gateways["whatsapp"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["whatsapp"].env, {})), "SESSION_IDLE_TTL")
+    error_message = "hosted_mcp_gateways.whatsapp needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
+  }
+
+  # The fork of fast-mcp-telegram runs upstream's single-tenant server unless
+  # HOSTED_MODE=true: no gateway key check, and its /setup pages are open.
+  validation {
+    condition     = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || try(var.hosted_mcp_gateways["telegram"].env["HOSTED_MODE"], "") == "true"
+    error_message = "hosted_mcp_gateways.telegram needs env.HOSTED_MODE = \"true\" (the fork's multi-tenant gateway mode)."
+  }
+
+  # Without DATABASE_URL (or S3) the fork keeps sessions in SESSION_DIR, which
+  # Cloud Run wipes on every restart: every tenant would re-pair.
+  validation {
+    condition = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || (
+      try(var.hosted_mcp_gateways["telegram"].database, false)
+      ? try(var.hosted_mcp_gateways["telegram"].database_env, "DATABASE_URL") == "DATABASE_URL"
+      : (
+        contains(keys(try(var.hosted_mcp_gateways["telegram"].env_secrets, {})), "DATABASE_URL")
+        || try(var.hosted_mcp_gateways["telegram"].env["S3_SESSION_STORAGE"], "") == "true"
+      )
+    )
+    error_message = "hosted_mcp_gateways.telegram needs durable session storage: set `database = true` (shared gateway instance), env_secrets.DATABASE_URL, or env.S3_SESSION_STORAGE = \"true\" with a bucket. Without it every session is lost on restart."
+  }
+
+  # Same reason as for WhatsApp: abandoned tokens hold MAX_SESSIONS slots.
+  validation {
+    condition     = !try(var.hosted_mcp_gateways["telegram"].enabled, false) || contains(keys(try(var.hosted_mcp_gateways["telegram"].env, {})), "SESSION_IDLE_TTL")
+    error_message = "hosted_mcp_gateways.telegram needs env.SESSION_IDLE_TTL (e.g. \"720h\")."
+  }
+}
+
+variable "gateway_db" {
+  description = "Sizing of the shared gateway Cloud SQL instance, created when any hosted_mcp_gateways entry sets `database = true`. Never stopped by infra_scheduler: paired sessions stay connected."
+  type = object({
+    tier         = optional(string, "db-f1-micro")
+    disk_size_gb = optional(number, 10)
+    zone         = optional(string, "europe-west1-b")
+  })
+  default = {}
+}
+
 variable "overfwd_cpu" {
   description = "Cloud Run CPU for overfwd. Keep at 1: below one vCPU Cloud Run pins concurrency to 1."
   type        = string
@@ -639,10 +771,10 @@ variable "enable_metrics_sidecar" {
 variable "otel_collector_image" {
   description = "OTel collector image path *relative to the Docker Hub mirror*, digest-pinned."
   type        = string
-  # 0.165.0, multi-arch index digest. Bumping: take the index digest (not a
+  # 0.167.0, multi-arch index digest. Bumping: take the index digest (not a
   # per-arch one), run `otelcol-contrib validate` against the rendered
   # otel-collector-config.yaml.tftpl, and watch GMP after the dev apply.
-  default = "otel/opentelemetry-collector-contrib@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea"
+  default = "otel/opentelemetry-collector-contrib@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
 
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.otel_collector_image))

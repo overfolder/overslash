@@ -164,4 +164,17 @@ if [ -n "$STRICT_ALLOCATED" ]; then
     fi
 fi
 
+# 9. No placeholder in a workflow file. The allocator pushes with a PAT that
+#    has no `workflow` scope, so GitHub rejects the whole allocation commit if
+#    it rewrites anything under .github/workflows/. #950 did this: its
+#    placeholder stayed on dev and every later allocation failed as ambiguous.
+workflow_refs=$(decision_consumer_files \
+    | { grep '^\.github/workflows/' || true; } \
+    | xargs -r grep -aHnwF "$DECISION_PLACEHOLDER" 2>/dev/null || true)
+if [ -n "$workflow_refs" ]; then
+    err "$DECISION_PLACEHOLDER in a workflow file; the allocator cannot push changes to .github/workflows/"
+    detail "$workflow_refs"
+    detail "  Cite the decision by its title in $DECISIONS_FILE instead."
+fi
+
 exit "$fail"

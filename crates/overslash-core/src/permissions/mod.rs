@@ -13,7 +13,8 @@ pub use evaluate::{PermissionResult, check_permissions, check_permissions_screen
 /// sanitized, lowercased, length-capped string, built once.
 pub use key::DbLabel;
 pub use key::{DerivedKey, PermissionKey, SCOPE_ERROR_LABEL, SuggestedTier};
-pub use matching::{derive_keys, key_covers, parse_derived_key};
+pub(crate) use matching::action_grant_covers;
+pub use matching::{derive_keys, key_covers, literal_key, parse_derived_key, unescape_glob};
 pub use scope_values::{
     MAX_SCOPE_VALUES, ScopeEntry, ScopeExtractError, ScopePlan, ScopeValues, UnevaluatedExtracts,
 };

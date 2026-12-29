@@ -398,6 +398,30 @@ pub(super) fn resolve_verb_host_and_path(
     }
 }
 
+/// Sensitivity for the verb shape, which names no action: the request is
+/// mapped back onto the template's own actions (D155, sensitive actions).
+/// Raw HTTP (`service: "http"`) has no template of its own, so it is matched
+/// against every shipped template that declares the target host.
+///
+/// Lockstep between `resolve_action_metadata` and `resolve_request`.
+pub(super) fn verb_sensitive(
+    registry: &overslash_core::registry::ServiceRegistry,
+    svc: &overslash_core::types::ServiceDefinition,
+    service_key: &str,
+    method: &str,
+    url: &str,
+) -> bool {
+    // Already validated upstream; a URL that doesn't parse here never executes.
+    let Ok(parsed) = url::Url::parse(url) else {
+        return svc.default_sensitive;
+    };
+    if service_key == overslash_core::registry::HTTP_PSEUDO_SERVICE {
+        let host = parsed.host_str().unwrap_or_default();
+        return svc.default_sensitive
+            || registry.raw_http_is_sensitive(method, host, parsed.path());
+    }
+    svc.verb_is_sensitive(method, parsed.path())
+}
 #[cfg(test)]
 mod verb_host_path_tests {
     use super::*;
@@ -407,6 +431,7 @@ mod verb_host_path_tests {
         ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),

@@ -1,4 +1,5 @@
-//! `tools/call` entry point and the `overslash_call` elicitation fork.
+//! `tools/call` entry point and the approval elicitation fork shared by
+//! `overslash_call` and `overslash_read`.
 
 use super::dispatch::{
     dispatch_approve, dispatch_auth, dispatch_call, dispatch_read, dispatch_search,
@@ -109,7 +110,7 @@ pub(super) async fn tools_call(
         "overslash_search" => dispatch_search(state, bearer, &params.arguments).await,
         "overslash_read" => {
             let outcome = dispatch_read(state, bearer, &params.arguments).await;
-            return url_or_render(
+            return approval_or_render(
                 state,
                 ext,
                 auth,
@@ -117,22 +118,25 @@ pub(super) async fn tools_call(
                 bearer,
                 "overslash_read",
                 &params.arguments,
+                req_session_id,
                 transport,
                 outcome,
             )
             .await;
         }
         "overslash_call" => {
-            return tools_call_overslash_call(
+            let outcome = dispatch_call(state, bearer, &params.arguments).await;
+            return approval_or_render(
                 state,
                 ext,
                 auth,
                 req,
                 bearer,
+                "overslash_call",
                 &params.arguments,
                 req_session_id,
-                accepts_sse,
-                modern,
+                transport,
+                outcome,
             )
             .await;
         }
@@ -233,36 +237,40 @@ pub(super) fn text_result(value: &Value) -> Value {
     })
 }
 
-/// Branch off `overslash_call` so we can upgrade to SSE on a permission gap.
+/// Render a forwarded `overslash_call` / `overslash_read` outcome, upgrading
+/// a permission gap to an in-client approval dialog when the client can show
+/// one.
 ///
-/// Mirrors `dispatch_call` for happy-path (just calls it), then peeks for
-/// `status: "pending_approval"` in the response. If elicitation is enabled
-/// and the client supports it, the response is reframed as a server-initiated
-/// `elicitation/create` request streamed back over SSE; the final tool
-/// result lands once the user resolves through the dialog (or an out-of-band
-/// dashboard click). Otherwise the original synchronous `pending_approval`
-/// JSON is returned just like before.
+/// Peeks for `status: "pending_approval"` in the response. If elicitation is
+/// enabled and the client supports it, the response is reframed as a
+/// server-initiated `elicitation/create` request streamed back over SSE; the
+/// final tool result lands once the user resolves through the dialog (or an
+/// out-of-band dashboard click). Otherwise the original synchronous
+/// `pending_approval` JSON is returned just like before.
 ///
 /// On a 2026-07-28 request the same promotion happens, but as an
 /// `input_required` result the client answers by retrying the call — see
-/// [`modern::begin_elicitation`].
+/// [`modern::begin_elicitation`]. `tool_name` is bound into that retry's
+/// request digest and into any URL-mode re-dispatch, so it must be the tool
+/// the caller actually invoked.
 #[allow(clippy::too_many_arguments)]
-async fn tools_call_overslash_call(
+async fn approval_or_render(
     state: &AppState,
     ext: &axum::http::Extensions,
     auth: &AuthContext,
     req: &JsonRpcRequest,
     bearer: &Bearer,
+    tool_name: &str,
     args: &Value,
     req_session_id: Option<Uuid>,
-    accepts_sse: bool,
-    modern: Option<&ModernRequest>,
+    transport: Transport<'_>,
+    outcome: Result<ForwardOutcome, String>,
 ) -> Reply {
-    let transport = Transport {
+    let Transport {
         modern,
         accepts_sse,
-    };
-    let outcome = match dispatch_call(state, bearer, args).await {
+    } = transport;
+    let outcome = match outcome {
         Ok(ForwardOutcome::Ok(v))
             if v.get("status").and_then(Value::as_str) == Some("pending_approval") =>
         {
@@ -274,15 +282,7 @@ async fn tools_call_overslash_call(
         // when the client can open links; the rest render as they are.
         other => {
             return url_or_render(
-                state,
-                ext,
-                auth,
-                req,
-                bearer,
-                "overslash_call",
-                args,
-                transport,
-                other,
+                state, ext, auth, req, bearer, tool_name, args, transport, other,
             )
             .await;
         }
@@ -307,15 +307,7 @@ async fn tools_call_overslash_call(
         if !cooling_down
             && let Some(plan) = url_elicit::plan_for_approval(&outcome)
             && let Some(reply) = run_url_plan(
-                state,
-                ext,
-                auth,
-                req,
-                bearer,
-                "overslash_call",
-                args,
-                transport,
-                plan,
+                state, ext, auth, req, bearer, tool_name, args, transport, plan,
             )
             .await
         {
@@ -325,7 +317,7 @@ async fn tools_call_overslash_call(
     }
 
     if modern.is_some() {
-        return modern::begin_elicitation(state, ext, auth, "overslash_call", args, &outcome).await;
+        return modern::begin_elicitation(state, ext, auth, tool_name, args, &outcome).await;
     }
 
     let approval_id = match outcome.get("approval_id").and_then(Value::as_str) {

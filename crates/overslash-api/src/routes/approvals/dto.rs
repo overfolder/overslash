@@ -50,7 +50,16 @@ pub(super) fn derive_risk_class(registry: &ServiceRegistry, derived_keys: &[Deri
     };
     let risk = registry
         .get(&first.service)
-        .and_then(|svc| svc.actions.get(&first.action))
+        .and_then(|svc| {
+            svc.actions.get(&first.action).or_else(|| {
+                // The key an MCP tool shares with others. Any of them will do:
+                // validation holds them to one risk.
+                svc.actions.values().find(|a| {
+                    svc.runtime == overslash_core::types::Runtime::Mcp
+                        && a.permission.as_deref() == Some(&first.action)
+                })
+            })
+        })
         .map(|action| action.risk.display_risk());
     risk_class(risk)
 }
@@ -120,6 +129,7 @@ mod risk_tests {
                 subactions: None,
                 subaction_of: None,
                 additional_properties: false,
+                sensitive: false,
                 success: None,
                 wait_mode: None,
                 handoff_after_ms: None,
@@ -150,6 +160,7 @@ mod risk_tests {
         registry.insert(ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),

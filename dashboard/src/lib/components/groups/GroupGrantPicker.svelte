@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Group, GroupGrantPick } from '#lib/api/groups.ts';
 	import AutoApproveSelect from '#lib/components/AutoApproveSelect.svelte';
+	import SensitiveToggle from '#lib/components/SensitiveToggle.svelte';
 
 	let {
 		groups,
@@ -20,6 +21,7 @@
 	let groupId = $state('');
 	let accessLevel = $state<'read' | 'write' | 'admin'>('read');
 	let autoApprove = $state<'none' | 'read' | 'write' | 'admin'>('none');
+	let autoApproveSensitive = $state(false);
 
 	const RANK: Record<string, number> = { none: 0, read: 1, write: 2, admin: 3 };
 
@@ -41,10 +43,17 @@
 
 	function add() {
 		if (!groupId) return;
-		onadd({ group_id: groupId, access_level: accessLevel, auto_approve_level: autoApprove });
+		onadd({
+			group_id: groupId,
+			access_level: accessLevel,
+			auto_approve_level: autoApprove,
+			// Only meaningful with a level; the server rejects it without one.
+			auto_approve_sensitive: autoApprove !== 'none' && autoApproveSensitive
+		});
 		groupId = '';
 		accessLevel = 'read';
 		autoApprove = 'none';
+		autoApproveSensitive = false;
 	}
 </script>
 
@@ -74,6 +83,14 @@
 			onchange={(level) => (autoApprove = level as 'none' | 'read' | 'write' | 'admin')}
 		/>
 	</div>
+	<div class="field narrow">
+		<span class="label">Sensitive</span>
+		<SensitiveToggle
+			checked={autoApproveSensitive}
+			level={autoApprove}
+			onchange={(next) => (autoApproveSensitive = next)}
+		/>
+	</div>
 	<button type="button" class="btn primary" onclick={add} disabled={!groupId || busy}>
 		{busy ? 'Adding…' : addLabel}
 	</button>
@@ -93,6 +110,9 @@
 		flex-direction: column;
 		gap: 0.4rem;
 		min-width: 180px;
+	}
+	.field.narrow {
+		min-width: 0;
 	}
 	.field select {
 		padding: 0.5rem 0.7rem;

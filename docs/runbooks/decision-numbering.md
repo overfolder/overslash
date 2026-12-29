@@ -45,6 +45,10 @@ is the only fix.
    `STATUS.md`, `TODO.md`, Terraform `description` strings. The allocator
    rewrites every tracked file, so all of them move together.
 
+   Exception: never in `.github/workflows/`. The allocator's token has no
+   `workflow` scope, so GitHub would reject its push. Cite the decision there
+   by its title in `DECISIONS.md` instead.
+
 3. **Leave the number out of the commit subject and PR title.** There isn't one
    yet, and that field is exactly what went stale in #542 and #546 —
    `CHANGELOG.md` is generated from subjects and cannot be corrected afterwards.
@@ -92,6 +96,14 @@ git commit -am "chore(docs): allocate D<n> (#<pr>)"
 git push origin dev   # requires ruleset bypass (admin)
 ```
 
+### The push is refused over `workflow` scope
+
+`refusing to allow a Personal Access Token to create or update workflow` means
+a placeholder reached a file under `.github/workflows/`. Rule 9 of the lint
+rejects that in the PR; if one gets through anyway, allocate by hand as above,
+with credentials that have the scope. Do it before the next decision merges, or
+you also get the case below.
+
 ### Two placeholders on `dev`
 
 `scripts/allocate-decision.sh` refuses rather than guessing when
@@ -122,6 +134,7 @@ the pre-commit hook) enforces:
 | 6 | No anchor link to an unallocated decision |
 | 7 | `BASE_REF` set: a new entry may not hardcode a number |
 | 8 | `STRICT_ALLOCATED` set: no placeholder may survive |
+| 9 | No `D-NEXT` in `.github/workflows/` (the allocator cannot push there) |
 
 Rule 4 scans every tracked file, which is why binary assets are excluded —
 PNG bytes match a decision reference by chance. `CHANGELOG.md` is excluded
@@ -129,6 +142,6 @@ because it is generated from merged commit subjects that cannot be corrected.
 
 Files that *teach* this convention rather than consume it — this runbook, the
 scripts, the allocator workflow, `CLAUDE.md`, `docs/agents/domain.md` — carry
-the marker `decision-numbering:vocabulary`. Rules 5, 6 and 8 skip them, and the
+the marker `decision-numbering:vocabulary`. Rules 5, 6, 8 and 9 skip them, and the
 allocator never rewrites them, so the sentences explaining the placeholder
 survive allocation. Rule 4 still applies to them.

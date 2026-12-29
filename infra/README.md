@@ -145,7 +145,7 @@ the GitHub button on `/auth/providers` only once both are populated.
 | `artifact-registry` | Docker image repository with cleanup policy, unscanned BuildKit cache repository (+ optional Docker Hub pull-through mirror) |
 | `image-scanning` | Read-only service account and Workload Identity Federation provider for the scheduled image check (`.github/workflows/image-scan.yml`) — see [docs/runbooks/image-scanning.md](../docs/runbooks/image-scanning.md) |
 | `secret-manager` | DB password, encryption key, Google + GitHub login + Google services OAuth secrets |
-| `cloud-sql` | PostgreSQL 16 (Auth Proxy or private IP mode). TLS-only, deletion-protected, pgAudit on — see [docs/runbooks/cloud-sql-hardening.md](../docs/runbooks/cloud-sql-hardening.md) |
+| `cloud-sql` | PostgreSQL 18 (Auth Proxy over the public IP, plus a private IP wherever the VPC exists; `cloud_sql_public_ip` drops the public one). TLS-only, deletion-protected, pgAudit on, instance password policy — see [docs/runbooks/cloud-sql-hardening.md](../docs/runbooks/cloud-sql-hardening.md) and [docs/runbooks/cloud-sql-postgres-18.md](../docs/runbooks/cloud-sql-postgres-18.md) |
 | `cloud-run` | Overslash API with health checks and secret injection |
 | `api-lb` | (Optional, `enable_api_lb`) Global HTTPS LB for `<apex>` + `*.<apex>`: wildcard Certificate Manager cert, TLS 1.2+ `RESTRICTED` SSL policy, Cloud Armor (WAF in preview), optional IPv6 front door (`api_lb_enable_ipv6`) — see [docs/runbooks/lb-hardening.md](../docs/runbooks/lb-hardening.md) |
 | `cloud-build` | GitHub push trigger: build -> push -> deploy |
@@ -156,6 +156,8 @@ the GitHub button on `/auth/providers` only once both are populated.
 | `memorystore` | (Optional) Memorystore for Valkey 9.1 over Private Service Connect, IAM auth + TLS on; the API and shortener SAs get `memorystore.dbConnectionUser` on the instance and the server CA is published to Secret Manager. `TF_VAR_cache_instance_name` swaps instances without downtime. See [docs/runbooks/memorystore-valkey.md](../docs/runbooks/memorystore-valkey.md) |
 | `cloud-run-shortener` | (Optional) oversla.sh URL shortener |
 | `cloud-run-overfwd` | (Optional) Shared overfwd Mailbox Gateway behind `services/email.yaml` — see [docs/runbooks/mailbox-gateway.md](../docs/runbooks/mailbox-gateway.md) |
+| `cloud-run-mcp-gateway` | (Optional, `hosted_mcp_gateways`, per-entry `enabled`) Shared WhatsApp / Telegram MCP gateway — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md) |
+| `cloud-sql-gateways` | (Optional, any gateway with `database = true`) Separate private-IP Cloud SQL instance (TLS required) for gateway state, one database + user + DSN secret per gateway; the gateway reaches it over firewalled Direct VPC egress — see [docs/runbooks/hosted-gateways.md](../docs/runbooks/hosted-gateways.md#shared-gateway-database) |
 | `audit-logging` | Data Access audit logs, a retained (and in prod **locked**) audit log bucket + sink, and an alert on unexpected secret reads — see [Audit logging](#audit-logging-casa-671) |
 
 ### Mailbox Gateway (overfwd)

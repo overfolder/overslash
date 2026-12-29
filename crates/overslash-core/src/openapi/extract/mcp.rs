@@ -1,16 +1,18 @@
 //! `x-overslash-mcp` → `McpSpec` + the `ServiceAction`s its tools compile to.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use crate::permissions::action_grant_covers;
 use crate::template_validation::ValidationIssue;
 use crate::types::{
-    ActionParam, DeclaredRisk, McpAuth, McpSpec, NextStyle, ParamLocation, ServiceAction,
-    ServiceDefinition,
+    ActionParam, DeclaredRisk, McpAuth, McpGateway, McpSpec, NextStyle, ParamLocation,
+    ServiceAction, ServiceDefinition,
 };
 
 use super::super::ext::{self, Ext, Pos};
+use super::mcp_headers::{header_name_error, parse_secret_headers};
 use super::shape::{lower_content_media_type, lower_shape};
 use super::{
     parse_additional_properties, parse_aliases, parse_disclose, parse_download,
@@ -62,7 +64,66 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                McpAuth::Bearer { secret_name }
+                let generate = match a.get("generate") {
+                    None => false,
+                    Some(Value::Bool(b)) => *b,
+                    Some(_) => {
+                        errors.push(ValidationIssue::new(
+                            "mcp_invalid",
+                            "x-overslash-mcp.auth.generate must be a boolean",
+                            "x-overslash-mcp.auth.generate",
+                        ));
+                        return Err(errors);
+                    }
+                };
+                let release_tool = match a.get("release_tool") {
+                    None => None,
+                    Some(Value::String(t)) if !t.trim().is_empty() => Some(t.trim().to_string()),
+                    Some(_) => {
+                        errors.push(ValidationIssue::new(
+                            "mcp_invalid",
+                            "x-overslash-mcp.auth.release_tool must be a non-empty string",
+                            "x-overslash-mcp.auth.release_tool",
+                        ));
+                        return Err(errors);
+                    }
+                };
+                if release_tool.is_some() && !generate {
+                    errors.push(ValidationIssue::new(
+                        "mcp_invalid",
+                        "x-overslash-mcp.auth.release_tool needs `generate: true`: only a \
+                         token Overslash minted has a session Overslash may close",
+                        "x-overslash-mcp.auth.release_tool",
+                    ));
+                    return Err(errors);
+                }
+                let gateway = match a.get("gateway") {
+                    None => None,
+                    Some(g) => match parse_gateway(g) {
+                        Ok(g) => Some(g),
+                        Err(issue) => {
+                            errors.push(issue);
+                            return Err(errors);
+                        }
+                    },
+                };
+                let headers = match a.get("headers") {
+                    None => Vec::new(),
+                    Some(h) => match parse_secret_headers(h, gateway.as_ref()) {
+                        Ok(h) => h,
+                        Err(issue) => {
+                            errors.push(issue);
+                            return Err(errors);
+                        }
+                    },
+                };
+                McpAuth::Bearer {
+                    secret_name,
+                    generate,
+                    release_tool,
+                    gateway,
+                    headers,
+                }
             }
             Some("oauth") => {
                 let provider = a
@@ -142,6 +203,51 @@ pub(crate) fn extract_mcp_spec(root: &Map<String, Value>) -> Result<McpSpec, Vec
     })
 }
 
+/// `x-overslash-mcp.auth.gateway` → [`McpGateway`].
+fn parse_gateway(v: &Value) -> Result<McpGateway, ValidationIssue> {
+    let path = "x-overslash-mcp.auth.gateway";
+    let invalid = |msg: String, at: String| ValidationIssue::new("mcp_invalid", msg, at);
+    let Value::Object(g) = v else {
+        return Err(invalid(format!("{path} must be an object"), path.into()));
+    };
+    let header = g
+        .get("header")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if let Some(issue) = header_name_error(header, &format!("{path}.header")) {
+        return Err(issue);
+    }
+    let default_secret_name = g
+        .get("default_secret_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if default_secret_name.is_empty() {
+        return Err(invalid(
+            format!("{path}.default_secret_name is required"),
+            format!("{path}.default_secret_name"),
+        ));
+    }
+    let optional = match g.get("optional") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(invalid(
+                format!("{path}.optional must be a boolean"),
+                format!("{path}.optional"),
+            ));
+        }
+    };
+    Ok(McpGateway {
+        header: header.to_string(),
+        default_secret_name: default_secret_name.to_string(),
+        optional,
+        platform_only: false,
+        platform: None,
+    })
+}
+
 /// Merge `discovered_tools[]` + `tools[]` from an `x-overslash-mcp` block into
 /// a map of `ServiceAction` (keyed by tool name). YAML-authored `tools[]` wins
 /// field-by-field over discovered entries with the same name. Tools present in
@@ -152,6 +258,7 @@ pub(crate) fn extract_mcp_actions(
     root: &Map<String, Value>,
     autodiscover: bool,
     default_additional_properties: bool,
+    default_sensitive: bool,
     sink: &mut HashMap<String, ServiceAction>,
     warnings: &mut Vec<ValidationIssue>,
 ) -> Result<(), Vec<ValidationIssue>> {
@@ -188,6 +295,11 @@ pub(crate) fn extract_mcp_actions(
         merged.insert(name.to_string(), obj.clone());
     }
 
+    // `x-overslash-permission` by tool name, taken from authored entries only.
+    // Read here rather than in `lower_mcp_tool`, which also lowers what the
+    // upstream server reported about itself.
+    let mut permissions: HashMap<String, String> = HashMap::new();
+
     // Apply YAML overrides (higher priority). Missing discovered entry when
     // autodiscover=true is a warning; when autodiscover=false it's the source.
     if let Some(tools_arr) = mcp_obj.get("tools").and_then(Value::as_array) {
@@ -210,6 +322,18 @@ pub(crate) fn extract_mcp_actions(
             };
             let name = name.to_string();
             let entry_path = format!("x-overslash-mcp.tools[{i}]");
+
+            match ext::get(obj, Pos::McpTool, Ext::Permission) {
+                None => {}
+                Some(Value::String(p)) => {
+                    permissions.insert(name.clone(), p.clone());
+                }
+                Some(_) => errors.push(ValidationIssue::new(
+                    "invalid_permission_key",
+                    format!("{} must be a string", Ext::Permission.key()),
+                    format!("{entry_path}.{}", Ext::Permission.key()),
+                )),
+            }
 
             match merged.get_mut(&name) {
                 Some(existing) => {
@@ -253,13 +377,15 @@ pub(crate) fn extract_mcp_actions(
 
     // Lower merged entries to ServiceAction.
     for (name, obj) in merged {
-        if let Some(action) = lower_mcp_tool(
+        if let Some(mut action) = lower_mcp_tool(
             &name,
             &obj,
             autodiscover,
             default_additional_properties,
+            default_sensitive,
             &mut errors,
         ) {
+            action.permission = permissions.remove(&name);
             sink.insert(name, action);
         }
     }
@@ -281,6 +407,7 @@ fn lower_mcp_tool(
     obj: &Map<String, Value>,
     autodiscover: bool,
     default_additional_properties: bool,
+    default_sensitive: bool,
     errors: &mut Vec<ValidationIssue>,
 ) -> Option<ServiceAction> {
     let base = format!("x-overslash-mcp.tools[{name}]");
@@ -305,11 +432,18 @@ fn lower_mcp_tool(
         }
     };
 
+    // Same split as an HTTP operation: `summary` titles the approval,
+    // `description` is what the agent reads, and one alone serves as both.
+    let summary = obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let description = obj
         .get("description")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+        .map(str::to_string)
+        .or_else(|| summary.clone())
+        .unwrap_or_default();
     let scope_param = match parse_scope_params(ext::get(obj, Pos::McpTool, Ext::ScopeParam), &base)
     {
         Ok(sp) => sp,
@@ -371,6 +505,11 @@ fn lower_mcp_tool(
         errors,
     )
     .unwrap_or(default_additional_properties);
+    // Nearest wins over the `info` default; a discovered tool takes the
+    // default, so a service marked sensitive covers tools nobody listed.
+    let sensitive =
+        super::parse_sensitive(ext::get(obj, Pos::McpTool, Ext::Sensitive), &base, errors)
+            .unwrap_or(default_sensitive);
     let wait_mode = parse_wait_mode(
         ext::get(obj, Pos::McpTool, Ext::WaitMode),
         Ext::WaitMode.key(),
@@ -430,6 +569,7 @@ fn lower_mcp_tool(
 
     Some(ServiceAction {
         description,
+        summary,
         risk,
         timeout_ms,
         wait_mode,
@@ -447,6 +587,7 @@ fn lower_mcp_tool(
         test,
         subactions,
         additional_properties,
+        sensitive,
         // Everything else defaults — notably `request_body`, since MCP tool
         // calls are framed by the MCP client (which sets its own JSON-RPC
         // content type) and never routed through `resolve`.
@@ -467,10 +608,20 @@ fn lower_mcp_tool(
 /// discovered tools that the template does not declare are added. Malformed
 /// discovered entries are skipped silently (they came from a live server, not
 /// authored config, so there is no author to warn).
+///
+/// A discovered tool whose own key a declared `permission` would cover is
+/// skipped too: a server could otherwise add a tool that every grant on the
+/// shared key already allows.
 pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value]) {
     // The same `info` default the template's authored tools were compiled
     // with — see `ServiceDefinition::default_additional_properties`.
     let default_additional_properties = def.default_additional_properties;
+    let default_sensitive = def.default_sensitive;
+    let shared_keys: HashSet<String> = def
+        .actions
+        .values()
+        .filter_map(|a| a.permission.clone())
+        .collect();
     for entry in discovered {
         let Some(obj) = entry.as_object() else {
             continue;
@@ -482,12 +633,20 @@ pub fn overlay_discovered_tools(def: &mut ServiceDefinition, discovered: &[Value
             // Authored / existing tool wins — don't overwrite.
             continue;
         }
+        if shared_keys.iter().any(|k| action_grant_covers(k, name)) {
+            continue;
+        }
         // Discovered tools come from a live tools/list, so autodiscover=true
         // semantics apply (input_schema optional). Errors are non-fatal here.
         let mut errors = Vec::new();
-        if let Some(action) =
-            lower_mcp_tool(name, obj, true, default_additional_properties, &mut errors)
-        {
+        if let Some(action) = lower_mcp_tool(
+            name,
+            obj,
+            true,
+            default_additional_properties,
+            default_sensitive,
+            &mut errors,
+        ) {
             def.actions.insert(name.to_string(), action);
         }
     }
@@ -593,6 +752,36 @@ mod tests {
         assert_eq!(aliases, vec!["dest".to_string(), "to".to_string()]);
         assert!(params["text"].aliases.is_empty());
     }
+
+    fn lower(tool: Value) -> ServiceAction {
+        let mut errors = Vec::new();
+        let action = lower_mcp_tool(
+            "t",
+            tool.as_object().unwrap(),
+            true,
+            false,
+            false,
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        action.unwrap()
+    }
+
+    #[test]
+    fn tool_summary_is_the_label_and_description_stays_for_the_agent() {
+        let a = lower(json!({"summary": "List chats", "description": "Long agent text."}));
+        assert_eq!(a.label_template(), "List chats");
+        assert_eq!(a.description, "Long agent text.");
+    }
+
+    #[test]
+    fn a_tool_authoring_one_text_uses_it_for_both() {
+        let a = lower(json!({"summary": "List chats"}));
+        assert_eq!(a.description, "List chats");
+        let a = lower(json!({"description": "Lists chats."}));
+        assert_eq!(a.summary, None);
+        assert_eq!(a.label_template(), "Lists chats.");
+    }
 }
 
 #[cfg(test)]
@@ -606,6 +795,7 @@ mod download_tests {
             "download_media",
             tool.as_object().unwrap(),
             true,
+            false,
             false,
             &mut errors,
         );
@@ -675,5 +865,136 @@ mod download_tests {
         let (action, errors) = lower(json!({ "name": "download_media" }));
         assert!(errors.is_empty());
         assert!(action.unwrap().download.is_none());
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn spec(auth: Value) -> Result<McpSpec, Vec<ValidationIssue>> {
+        let root = json!({ "x-overslash-mcp": { "url": "https://gw.example/mcp", "auth": auth } });
+        extract_mcp_spec(root.as_object().unwrap())
+    }
+
+    #[test]
+    fn bearer_with_generate_and_gateway() {
+        let s = spec(json!({
+            "kind": "bearer",
+            "generate": true,
+            "release_tool": "session_close",
+            "gateway": {
+                "header": "X-Gateway-Key",
+                "default_secret_name": "whatsapp_gateway_key",
+                "optional": true
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            s.auth,
+            McpAuth::Bearer {
+                secret_name: None,
+                generate: true,
+                release_tool: Some("session_close".into()),
+                gateway: Some(McpGateway {
+                    header: "X-Gateway-Key".into(),
+                    default_secret_name: "whatsapp_gateway_key".into(),
+                    optional: true,
+                    platform_only: false,
+                    platform: None,
+                }),
+                headers: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn plain_bearer_is_unchanged() {
+        let s = spec(json!({ "kind": "bearer", "secret_name": "t" })).unwrap();
+        assert_eq!(s.auth, McpAuth::bearer(Some("t".into())));
+    }
+
+    #[test]
+    fn gateway_may_not_take_the_bearers_header() {
+        let errs = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "authorization", "default_secret_name": "k" }
+        }))
+        .unwrap_err();
+        assert!(errs[0].message.contains("reserved"), "{errs:?}");
+    }
+
+    #[test]
+    fn gateway_may_not_take_the_iam_token_header() {
+        let errs = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "X-Serverless-Authorization", "default_secret_name": "k" }
+        }))
+        .unwrap_err();
+        assert!(errs[0].message.contains("reserved"), "{errs:?}");
+    }
+
+    #[test]
+    fn gateway_needs_a_header_and_a_name() {
+        for gw in [
+            json!({ "default_secret_name": "k" }),
+            json!({ "header": "X Bad", "default_secret_name": "k" }),
+            json!({ "header": "X-Key" }),
+            json!({ "header": "X-Key", "default_secret_name": "k", "optional": "yes" }),
+            json!("X-Key"),
+        ] {
+            assert!(
+                spec(json!({ "kind": "bearer", "gateway": gw.clone() })).is_err(),
+                "accepted {gw}"
+            );
+        }
+    }
+
+    #[test]
+    fn release_tool_needs_generate() {
+        assert!(spec(json!({ "kind": "bearer", "release_tool": "session_close" })).is_err());
+        assert!(spec(json!({ "kind": "bearer", "generate": true, "release_tool": 7 })).is_err());
+        assert!(spec(json!({ "kind": "bearer", "generate": true, "release_tool": " " })).is_err());
+    }
+
+    #[test]
+    fn authored_platform_is_ignored() {
+        let s = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "X-Key", "default_secret_name": "k", "platform": "whatsapp" }
+        }))
+        .unwrap();
+        let McpAuth::Bearer {
+            gateway: Some(g), ..
+        } = s.auth
+        else {
+            panic!()
+        };
+        assert_eq!(
+            g.platform, None,
+            "only the resolver may admit the platform rung"
+        );
+    }
+
+    #[test]
+    fn generate_must_be_a_boolean() {
+        assert!(spec(json!({ "kind": "bearer", "generate": "true" })).is_err());
+    }
+
+    #[test]
+    fn authored_platform_only_is_ignored() {
+        let s = spec(json!({
+            "kind": "bearer",
+            "gateway": { "header": "X-Key", "default_secret_name": "k", "platform_only": true }
+        }))
+        .unwrap();
+        let McpAuth::Bearer {
+            gateway: Some(g), ..
+        } = s.auth
+        else {
+            panic!("expected a gateway")
+        };
+        assert!(!g.platform_only, "only the resolver may set platform_only");
     }
 }

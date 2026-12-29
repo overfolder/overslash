@@ -137,6 +137,18 @@ export function operationsOf(keys: DerivedKey[]): string[] {
  */
 export const KEY_DISPLAY_CAP = 6;
 
+/**
+ * A stored permission pattern as a person reads it: the backslash escapes
+ * "Allow & Remember" adds to a value the agent sent (`recipient=\*` for a
+ * literal `*`) are storage syntax, so they are dropped for display. The server
+ * renders the same value in its descriptions ("Send on recipient *"), which is
+ * what tells a literal apart from a wildcard. A trailing `\` escapes nothing
+ * and is kept.
+ */
+export function displayKey(key: string): string {
+	return key.replace(/\\(.)/gs, '$1');
+}
+
 /** Split a key list into the ones to render and the count held back. */
 export function splitKeys(
 	keys: string[],
@@ -229,7 +241,10 @@ export function resolutionToast(
 			// A toast is one line, so this is the one place keys *are* elided —
 			// two named, the rest counted. The written rules are on the agent's
 			// Permission Rules table in full.
-			const { shown, hidden } = splitKeys(rememberedKeys ?? approval.permission_keys, 2);
+			const { shown, hidden } = splitKeys(
+				(rememberedKeys ?? approval.permission_keys).map(displayKey),
+				2
+			);
 			const keys = shown.join(', ') + (hidden > 0 ? ` and ${hidden} more` : '');
 			return `Allowed & remembered — ${keys || service}${alsoResolved}`;
 		}

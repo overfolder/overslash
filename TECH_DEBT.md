@@ -344,7 +344,7 @@ D30 gates automated dependency bumps behind Dependabot's 7-day `cooldown`, but a
 
 D31 pins every third-party action in `.github/workflows/*.yml` to a commit SHA so D30's `cooldown` applies. Two of those pins freeze a *moving pointer* rather than a release tag, and Dependabot's version-update logic tracks tags/releases — so it will not reliably propose bumps for either:
 
-- `dtolnay/rust-toolchain@4be7066` — its ref is the `stable` **branch**, not a semver tag; the branch tip is what we froze. (Overfolder carries the same debt.) Note the branch name no longer selects the toolchain: every step now passes an explicit `toolchain: "1.98"` matching `rust-toolchain.toml`, so only the *action code* rides the branch.
+- `dtolnay/rust-toolchain@4be7066` — its ref is the `stable` **branch**, not a semver tag; the branch tip is what we froze. (Overfolder carries the same debt.) Note the branch name no longer selects the toolchain: every step now passes an explicit `toolchain: "1.100"` matching `rust-toolchain.toml`, so only the *action code* rides the branch.
 - `rui314/setup-mold@9c9c13b` — the repo publishes no semver releases at all, only a mutable `v1` tag that moves.
 
 Both still behave correctly at runtime — rustup installs the toolchain the step asks for; mold installs normally. Only the *action code* is frozen, so upstream fixes won't be picked up automatically and the pins can drift stale silently with no PR. Low risk (both actions are small and stable), but they're untracked pins. Ideal fix: re-pin each to its current tip by hand periodically (e.g. quarterly), or switch to a version-tagged equivalent with the same ergonomics if one appears, so Dependabot can manage it.
@@ -542,3 +542,35 @@ go through `ssrf_guard::outbound_client` — the issuer-discovery surface in
 TODO §1.6 is the same class of problem and should be fixed with it rather than
 separately. Note the fakes mint no ID token at all, so the e2e IdP fakes would
 need a JWKS endpoint and a signed payload before this can be tested end to end.
+
+---
+
+## The Telegram 2FA password outlives the pairing it is for
+
+The hosted Telegram gateway needs an account's two-step verification password
+exactly once, when a session is paired. Overslash has no secret with a
+lifetime, so it lives as an ordinary vault secret bound to the instance's
+`telegram_2fa_password` slot (`x-overslash-mcp.auth.headers`, D160 "An MCP
+template may send a per-instance credential in its own header") and stays
+there after pairing succeeds. Anyone who can read the owner's vault and also
+holds a live session could use it to change the account's 2FA settings, and
+it goes stale silently when the user changes the password in Telegram (the
+next pairing reports `password_invalid`; existing sessions keep working).
+
+Ways out, any of which would retire this entry:
+
+- **Temporary secrets**: a secret version with an expiry, deleted (not just
+  hidden) when it lapses. The dashboard would store the password for, say,
+  the pairing window only.
+- **Service-scoped secrets**: a secret owned by the service instance rather
+  than the user's vault, readable only by that instance's calls and deleted
+  with it. That also removes the shared default name
+  (`telegram_2fa_password`) two instances of one owner would otherwise
+  collide on if both bind it.
+- **Secrets with a lifetime tied to an event**: consumed on pairing (cleared
+  once `pairing_complete` reports `success`, or once the minted session is
+  released), or tied to the service's own lifetime.
+
+Until then, the description on the slot tells users it is used once at
+pairing, and they can unbind and delete it afterwards.
+

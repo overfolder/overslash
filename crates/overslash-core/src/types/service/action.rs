@@ -119,9 +119,10 @@ pub struct ServiceAction {
     /// scope set granted at connect time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_scopes: Vec<String>,
-    /// Platform-runtime only. When set, overrides the action key used for
+    /// Platform and MCP runtimes. When set, overrides the action key used for
     /// permission key derivation, letting multiple actions share a single
-    /// permission anchor. E.g. `list_templates` and `get_template` both
+    /// permission anchor. On an MCP tool it is authored as
+    /// `x-overslash-permission` and never read from a discovered tool. E.g. `list_templates` and `get_template` both
     /// set `permission: manage_templates_own` so one `overslash:manage_templates_own:*`
     /// grant covers both without granting the broad action-key wildcard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +178,21 @@ pub struct ServiceAction {
     /// document has no `info`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub additional_properties: bool,
+    /// `x-overslash-sensitive` — this action exposes private data (message
+    /// bodies, contacts, file contents), so it needs a human even when the
+    /// grant's `auto_approve_level` covers its risk.
+    ///
+    /// Orthogonal to [`risk`](Self::risk): it never affects the Layer 1
+    /// access ceiling, only the auto-approve bypass, which a sensitive call
+    /// gets only from a grant with `auto_approve_sensitive`. Layer 2 rules
+    /// still cover it, so "Allow & Remember" works as for any other action.
+    ///
+    /// Folded at compile time from the `info`-level default and the action's
+    /// own value (nearest wins, so a metadata read may opt out under a
+    /// service marked sensitive globally). A layer may set it (`ActionPatch`
+    /// is restrictive, and this only ever adds approvals) but never clear it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sensitive: bool,
     /// `x-overslash-success` — a jq predicate over the parsed response body
     /// that says whether a non-error HTTP status actually succeeded.
     ///

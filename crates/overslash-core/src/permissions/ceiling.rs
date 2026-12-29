@@ -81,6 +81,12 @@ pub struct CeilingGrant {
     /// never auto-approve. Invariant, enforced at the API boundary and by a
     /// DB `CHECK`: `auto_approve_level <= access_level`.
     pub auto_approve_level: Option<AccessLevel>,
+    /// Whether the auto-approve level also covers actions the template marks
+    /// `x-overslash-sensitive`. Orthogonal to both ladders: it widens the
+    /// bypass to private-data actions, never the ceiling. Invariant, enforced
+    /// at the API boundary and by a DB `CHECK`: only ever `true` alongside a
+    /// `Some` auto-approve level.
+    pub auto_approve_sensitive: bool,
 }
 
 /// Result of a group ceiling check.
@@ -114,9 +120,15 @@ pub enum GroupCeilingResult {
 /// `auto_approve_reads` boolean, `write` also frees writes, `admin` frees
 /// deletes too. There is no risk-shaped guard here any more — the level
 /// itself decides.
+///
+/// `sensitive` is the action's `x-overslash-sensitive`. It never affects the
+/// ceiling — a read-only grant still reaches a sensitive read — only the
+/// bypass, which a sensitive action gets solely from a grant that both covers
+/// its risk *and* carries `auto_approve_sensitive`.
 pub fn check_group_ceiling(
     service_name: &str,
     risk: Risk,
+    sensitive: bool,
     grants: &[CeilingGrant],
     has_groups: bool,
 ) -> GroupCeilingResult {
@@ -149,9 +161,15 @@ pub fn check_group_ceiling(
     // Auto-approval: any matching grant whose auto-approve level covers the
     // risk. Independent of which grant supplied the access-level permission —
     // both columns already take the most-permissive-wins rule.
-    let auto_approved = matching
-        .iter()
-        .any(|g| g.auto_approve_level.is_some_and(|l| l.permits_risk(risk)));
+    //
+    // Per grant, not per column: a sensitive call needs *one* grant that both
+    // covers the risk and opts into sensitivity. Two grants each holding half
+    // (one `write` level without the flag, one `read` level with it) do not
+    // add up to auto-approving a sensitive write.
+    let auto_approved = matching.iter().any(|g| {
+        g.auto_approve_level.is_some_and(|l| l.permits_risk(risk))
+            && (!sensitive || g.auto_approve_sensitive)
+    });
 
     GroupCeilingResult::WithinCeiling { auto_approved }
 }
@@ -167,13 +185,96 @@ mod tests {
             service_name: service.to_string(),
             access_level: level,
             auto_approve_level: auto,
+            auto_approve_sensitive: false,
         }
+    }
+
+    fn sensitive_grant(service: &str, level: AccessLevel, auto: AccessLevel) -> CeilingGrant {
+        CeilingGrant {
+            auto_approve_sensitive: true,
+            ..grant(service, level, Some(auto))
+        }
+    }
+
+    // ── Sensitive actions ────────────────────────────────────────────
+
+    #[test]
+    fn sensitive_read_is_not_auto_approved_by_a_plain_read_level() {
+        let grants = vec![grant("gmail", AccessLevel::Admin, Some(AccessLevel::Read))];
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Read, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: false
+            },
+        );
+        // The same call, not sensitive, takes the bypass.
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Read, false, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: true
+            },
+        );
+    }
+
+    #[test]
+    fn sensitive_never_narrows_the_ceiling() {
+        // A read-only grant with no auto-approval still *reaches* a sensitive
+        // read: sensitivity asks for a human, it does not deny.
+        let grants = vec![grant("gmail", AccessLevel::Read, None)];
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Read, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: false
+            },
+        );
+    }
+
+    #[test]
+    fn auto_approve_sensitive_frees_sensitive_calls_within_the_level() {
+        let grants = vec![sensitive_grant(
+            "gmail",
+            AccessLevel::Admin,
+            AccessLevel::Read,
+        )];
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Read, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: true
+            },
+        );
+        // …but never above it.
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Write, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: false
+            },
+        );
+    }
+
+    #[test]
+    fn sensitive_bypass_needs_one_grant_holding_both_halves() {
+        let grants = vec![
+            grant("gmail", AccessLevel::Write, Some(AccessLevel::Write)),
+            sensitive_grant("gmail", AccessLevel::Read, AccessLevel::Read),
+        ];
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Write, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: false
+            },
+        );
+        assert_eq!(
+            check_group_ceiling("gmail", Risk::Read, true, &grants, true),
+            GroupCeilingResult::WithinCeiling {
+                auto_approved: true
+            },
+        );
     }
 
     #[test]
     fn ceiling_no_groups_is_permissive() {
         assert_eq!(
-            check_group_ceiling("github", Risk::Write, &[], false),
+            check_group_ceiling("github", Risk::Write, false, &[], false),
             GroupCeilingResult::NoGroups,
         );
     }
@@ -182,7 +283,7 @@ mod tests {
     fn ceiling_read_allowed_by_read_grant() {
         let grants = vec![grant("github", AccessLevel::Read, None)];
         assert_eq!(
-            check_group_ceiling("github", Risk::Read, &grants, true),
+            check_group_ceiling("github", Risk::Read, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -193,7 +294,7 @@ mod tests {
     fn ceiling_write_denied_by_read_grant() {
         let grants = vec![grant("github", AccessLevel::Read, None)];
         assert!(matches!(
-            check_group_ceiling("github", Risk::Write, &grants, true),
+            check_group_ceiling("github", Risk::Write, false, &grants, true),
             GroupCeilingResult::ExceedsCeiling(_),
         ));
     }
@@ -202,7 +303,7 @@ mod tests {
     fn ceiling_write_allowed_by_write_grant() {
         let grants = vec![grant("github", AccessLevel::Write, None)];
         assert_eq!(
-            check_group_ceiling("github", Risk::Write, &grants, true),
+            check_group_ceiling("github", Risk::Write, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -213,7 +314,7 @@ mod tests {
     fn ceiling_delete_denied_by_write_grant() {
         let grants = vec![grant("github", AccessLevel::Write, None)];
         assert!(matches!(
-            check_group_ceiling("github", Risk::Delete, &grants, true),
+            check_group_ceiling("github", Risk::Delete, false, &grants, true),
             GroupCeilingResult::ExceedsCeiling(_),
         ));
     }
@@ -222,7 +323,7 @@ mod tests {
     fn ceiling_delete_allowed_by_admin_grant() {
         let grants = vec![grant("github", AccessLevel::Admin, None)];
         assert_eq!(
-            check_group_ceiling("github", Risk::Delete, &grants, true),
+            check_group_ceiling("github", Risk::Delete, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -233,7 +334,7 @@ mod tests {
     fn ceiling_service_not_granted() {
         let grants = vec![grant("slack", AccessLevel::Write, None)];
         assert!(matches!(
-            check_group_ceiling("github", Risk::Read, &grants, true),
+            check_group_ceiling("github", Risk::Read, false, &grants, true),
             GroupCeilingResult::ExceedsCeiling(_),
         ));
     }
@@ -245,13 +346,13 @@ mod tests {
         // every verb (read/write/delete).
         let grants = vec![grant("http", AccessLevel::Admin, None)];
         assert_eq!(
-            check_group_ceiling("http", Risk::Write, &grants, true),
+            check_group_ceiling("http", Risk::Write, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
         );
         assert_eq!(
-            check_group_ceiling("http", Risk::Delete, &grants, true),
+            check_group_ceiling("http", Risk::Delete, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -263,13 +364,13 @@ mod tests {
         // A read-level http grant permits only GET/HEAD/OPTIONS (Risk::Read).
         let grants = vec![grant("http", AccessLevel::Read, None)];
         assert_eq!(
-            check_group_ceiling("http", Risk::Read, &grants, true),
+            check_group_ceiling("http", Risk::Read, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
         );
         assert!(matches!(
-            check_group_ceiling("http", Risk::Write, &grants, true),
+            check_group_ceiling("http", Risk::Write, false, &grants, true),
             GroupCeilingResult::ExceedsCeiling(_),
         ));
     }
@@ -277,7 +378,7 @@ mod tests {
     #[test]
     fn ceiling_http_denied_when_not_granted() {
         assert!(matches!(
-            check_group_ceiling("http", Risk::Write, &[], true),
+            check_group_ceiling("http", Risk::Write, false, &[], true),
             GroupCeilingResult::ExceedsCeiling(_),
         ));
     }
@@ -288,7 +389,7 @@ mod tests {
     fn auto_approve_read_level_covers_reads() {
         let grants = vec![grant("github", AccessLevel::Write, Some(AccessLevel::Read))];
         assert_eq!(
-            check_group_ceiling("github", Risk::Read, &grants, true),
+            check_group_ceiling("github", Risk::Read, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: true
             },
@@ -299,7 +400,7 @@ mod tests {
     fn auto_approve_read_level_does_not_cover_writes() {
         let grants = vec![grant("github", AccessLevel::Write, Some(AccessLevel::Read))];
         assert_eq!(
-            check_group_ceiling("github", Risk::Write, &grants, true),
+            check_group_ceiling("github", Risk::Write, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -314,13 +415,13 @@ mod tests {
             Some(AccessLevel::Write),
         )];
         assert_eq!(
-            check_group_ceiling("github", Risk::Write, &grants, true),
+            check_group_ceiling("github", Risk::Write, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: true
             },
         );
         assert_eq!(
-            check_group_ceiling("github", Risk::Delete, &grants, true),
+            check_group_ceiling("github", Risk::Delete, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -335,7 +436,7 @@ mod tests {
             Some(AccessLevel::Admin),
         )];
         assert_eq!(
-            check_group_ceiling("github", Risk::Delete, &grants, true),
+            check_group_ceiling("github", Risk::Delete, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: true
             },
@@ -347,7 +448,7 @@ mod tests {
         let grants = vec![grant("github", AccessLevel::Admin, None)];
         for risk in [Risk::Read, Risk::Write, Risk::Delete] {
             assert_eq!(
-                check_group_ceiling("github", risk, &grants, true),
+                check_group_ceiling("github", risk, false, &grants, true),
                 GroupCeilingResult::WithinCeiling {
                     auto_approved: false
                 },
@@ -363,7 +464,7 @@ mod tests {
             grant("github", AccessLevel::Admin, None),
         ];
         assert_eq!(
-            check_group_ceiling("github", Risk::Delete, &grants, true),
+            check_group_ceiling("github", Risk::Delete, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },
@@ -378,7 +479,7 @@ mod tests {
             grant("github", AccessLevel::Read, Some(AccessLevel::Read)),
         ];
         assert_eq!(
-            check_group_ceiling("github", Risk::Read, &grants, true),
+            check_group_ceiling("github", Risk::Read, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: true
             },
@@ -395,7 +496,7 @@ mod tests {
             grant("github", AccessLevel::Read, Some(AccessLevel::Read)),
         ];
         assert_eq!(
-            check_group_ceiling("github", Risk::Write, &grants, true),
+            check_group_ceiling("github", Risk::Write, false, &grants, true),
             GroupCeilingResult::WithinCeiling {
                 auto_approved: false
             },

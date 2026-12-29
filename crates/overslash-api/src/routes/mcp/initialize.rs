@@ -229,7 +229,7 @@ pub(super) async fn tools_list_result(
                         "type": "string",
                         "enum": ["inline", "url"],
                         "default": "inline",
-                        "description": "Where the response body goes. `inline` (default) returns it in the result. `url` returns a short-lived download URL instead and does NOT put the bytes in your context — use it for files (images, video, PDFs, any binary or large payload), then pipe the URL to disk with something like `curl -o <path> \"<download_url>\"`. The URL needs no credentials and expires, so fetch it promptly."
+                        "description": "Where the response body goes. `inline` (default) returns it in the result. `url` returns a short-lived download URL instead and does NOT put the bytes in your context — use it for files (images, video, PDFs, any binary or large payload), then pipe the URL to disk with something like `curl -o <path> \"<download_url>\"`. The URL needs no credentials and expires, so fetch it promptly. If the call needs approval, the URL is minted when the approved call runs and comes back with its result."
                     },
                     "timeout_ms": {
                         "type": "integer",
@@ -280,7 +280,7 @@ pub(super) async fn tools_list_result(
                         "type": "string",
                         "enum": ["inline", "url"],
                         "default": "inline",
-                        "description": "Where the response body goes. `inline` (default) returns it in the result. `url` returns a short-lived download URL instead and does NOT put the bytes in your context — use it for files (images, video, PDFs, any binary or large payload), then pipe the URL to disk with something like `curl -o <path> \"<download_url>\"`. The URL needs no credentials and expires, so fetch it promptly. Only takes effect on fresh calls (service + action)."
+                        "description": "Where the response body goes. `inline` (default) returns it in the result. `url` returns a short-lived download URL instead and does NOT put the bytes in your context — use it for files (images, video, PDFs, any binary or large payload), then pipe the URL to disk with something like `curl -o <path> \"<download_url>\"`. The URL needs no credentials and expires, so fetch it promptly. If the call needs approval, the URL is minted when the approved call runs and comes back with its result. Only takes effect on fresh calls (service + action)."
                     },
                     "timeout_ms": {
                         "type": "integer",

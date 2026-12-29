@@ -65,9 +65,13 @@ pub enum Ext {
     AdditionalProperties,
     // `info` and HTTP operations only — a jq predicate on the response body.
     Success,
+    // `info` (service-wide default) *and* operations / MCP tools, folded like
+    // `AdditionalProperties` — the action exposes private data.
+    Sensitive,
     // Operations, MCP tools, platform actions
     Risk,
     ScopeParam,
+    Permission,
     Disclose,
     Redact,
     TimeoutMs,
@@ -115,8 +119,10 @@ impl Ext {
             Ext::DefaultTimeoutMs => "x-overslash-default_timeout_ms",
             Ext::AdditionalProperties => "x-overslash-additional-properties",
             Ext::Success => "x-overslash-success",
+            Ext::Sensitive => "x-overslash-sensitive",
             Ext::Risk => "x-overslash-risk",
             Ext::ScopeParam => "x-overslash-scope_param",
+            Ext::Permission => "x-overslash-permission",
             Ext::Disclose => "x-overslash-disclose",
             Ext::Redact => "x-overslash-redact",
             Ext::TimeoutMs => "x-overslash-timeout_ms",
@@ -177,8 +183,10 @@ pub(super) const ALL: &[Ext] = &[
     Ext::DefaultTimeoutMs,
     Ext::AdditionalProperties,
     Ext::Success,
+    Ext::Sensitive,
     Ext::Risk,
     Ext::ScopeParam,
+    Ext::Permission,
     Ext::Disclose,
     Ext::Redact,
     Ext::TimeoutMs,
@@ -255,6 +263,10 @@ pub enum Pos {
     SecurityScheme(SchemeKind),
     McpBlock,
     McpAuth,
+    /// `x-overslash-mcp.auth.gateway` — a multi-tenant gateway's outer key.
+    McpGateway,
+    /// An `x-overslash-mcp.auth.headers[]` entry — a per-tool secret header.
+    McpSecretHeader,
     /// An authored `x-overslash-mcp.tools[]` entry.
     McpTool,
     /// An `x-overslash-mcp.discovered_tools[]` entry — a pasted `tools/list`
@@ -287,6 +299,8 @@ impl Pos {
             Pos::SecurityScheme(SchemeKind::Unknown) => "a security scheme",
             Pos::McpBlock => "the `x-overslash-mcp` block",
             Pos::McpAuth => "`x-overslash-mcp.auth`",
+            Pos::McpGateway => "`x-overslash-mcp.auth.gateway`",
+            Pos::McpSecretHeader => "an `x-overslash-mcp.auth.headers[]` entry",
             Pos::McpTool | Pos::McpToolDiscovered => "an MCP tool",
             Pos::McpToolProperty => "an MCP tool input-schema property",
             Pos::PlatformAction => "a platform action",
@@ -343,6 +357,19 @@ pub(super) const READS: &[(Ext, &[Pos])] = &[
     // MCP tool already reports failure in-band through `isError`, and a
     // platform action answers from this process with a status it chose.
     (Ext::Success, &[Pos::Info, Pos::Operation]),
+    // compile/mod.rs (the `info` default) · actions.rs · mcp.rs (the
+    // per-action override, nearest wins). Not on a platform action: those are
+    // gateway-owned calls with nothing private to read. `McpToolDiscovered`
+    // for the `AdditionalProperties` reason — `lower_mcp_tool` is shared.
+    (
+        Ext::Sensitive,
+        &[
+            Pos::Info,
+            Pos::Operation,
+            Pos::McpTool,
+            Pos::McpToolDiscovered,
+        ],
+    ),
     // actions.rs:85,184 · mcp.rs:268
     (
         Ext::Risk,
@@ -363,6 +390,11 @@ pub(super) const READS: &[(Ext, &[Pos])] = &[
             Pos::PlatformAction,
         ],
     ),
+    // mcp.rs, off *authored* tools only. Deliberately not `McpToolDiscovered`:
+    // a snapshot comes from the upstream server, which must not get to file its
+    // tools under a permission someone already granted. A platform action spells
+    // it as the plain key `permission`.
+    (Ext::Permission, &[Pos::McpTool]),
     // actions.rs:132 · mcp.rs:317. NOT on a platform action: `extract_platform_
     // action` never reads it, though OPERATION_ALIASES normalizes it there.
     (
@@ -568,7 +600,7 @@ mod tests {
     fn every_variant_is_in_all() {
         // `ALL` drives name resolution and did-you-mean suggestions, so a
         // variant missing from it is invisible to the lint.
-        assert_eq!(ALL.len(), 39, "ALL has drifted from the enum");
+        assert_eq!(ALL.len(), 41, "ALL has drifted from the enum");
         let mut keys: Vec<&str> = ALL.iter().map(|e| e.key()).collect();
         keys.sort_unstable();
         let before = keys.len();
@@ -628,6 +660,9 @@ mod tests {
             Pos::SecurityScheme(SchemeKind::ApiKey)
         ));
         assert!(!reads_at(Ext::Disclose, Pos::PlatformAction));
+        // An upstream's tool list never chooses its own permission key.
+        assert!(reads_at(Ext::Permission, Pos::McpTool));
+        assert!(!reads_at(Ext::Permission, Pos::McpToolDiscovered));
         assert!(!reads_at(Ext::WaitMode, Pos::PlatformAction));
         assert!(!reads_at(Ext::HandoffAfterMs, Pos::PlatformAction));
         assert!(reads_at(Ext::WaitMode, Pos::Operation));

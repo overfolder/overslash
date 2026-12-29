@@ -45,6 +45,13 @@ use crate::error::AppError;
 pub struct Resolved {
     pub definition: ServiceDefinition,
     pub warnings: Vec<ValidationIssue>,
+    /// The shipped (global registry) template the fold bottomed out at —
+    /// the key itself when no layer shadows it, the `extends` target of the
+    /// last derived layer otherwise. `None` when the chain ends in a
+    /// standalone (tenant-authored) layer. A derived layer cannot touch auth
+    /// or rebind an operation, so this is the template whose credentials and
+    /// endpoints the effective one carries (`platform_gate`).
+    pub root: Option<String>,
 }
 
 /// Resolve a template key to its effective definition + resolution report.
@@ -62,6 +69,7 @@ pub async fn resolve(
     let mut visited: HashSet<Uuid> = HashSet::new();
     // Deltas, collected top layer first. Folded base-first (reverse) at the end.
     let mut deltas: Vec<Delta> = Vec::new();
+    let mut root: Option<String> = None;
 
     // Locate the top layer for the requested key.
     let mut cur = lookup_layer(db, org_id, identity_id, key).await?;
@@ -71,6 +79,7 @@ pub async fn resolve(
             // Reachable only on the first iteration (the top-level lookup found
             // no row at any tier) → the requested key is a global template.
             // Every derived-base miss is handled inline by the `Some(ext)` arm.
+            root = Some(key.to_string());
             break registry
                 .get(key)
                 .cloned()
@@ -142,6 +151,7 @@ pub async fn resolve(
                     Some(base_row) => cur = Some(base_row),
                     None => {
                         // Base is a global registry template named `ext_key`.
+                        root = Some(ext_key.clone());
                         break registry.get(&ext_key).cloned().ok_or_else(|| {
                             AppError::NotFound(format!(
                                 "base template '{ext_key}' (extended by '{row_key}') not found"
@@ -167,6 +177,7 @@ pub async fn resolve(
     Ok(Resolved {
         definition: def,
         warnings,
+        root,
     })
 }
 

@@ -506,10 +506,12 @@ mod tests {
             service_scope: Some(ServiceScope {
                 service_key: "crm".into(),
                 action_key: "manage".into(),
+                permission: None,
                 scope_param: Default::default(),
                 http_verb: None,
             }),
             risk: Some(Risk::Write.into()),
+            sensitive: false,
             raw_method: String::new(),
             raw_url: String::new(),
             needs_gate: true,

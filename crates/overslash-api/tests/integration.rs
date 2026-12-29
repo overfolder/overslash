@@ -23,6 +23,7 @@ async fn start_api(pool: PgPool) -> (SocketAddr, Client) {
 
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),
@@ -93,7 +94,7 @@ async fn start_api(pool: PgPool) -> (SocketAddr, Client) {
         stripe_usd_lookup_key: "overslash_seat_usd".into(),
         stripe_api_base: "https://api.stripe.com/v1".into(),
         service_base_overrides: std::collections::HashMap::new(),
-        platform_credential: None,
+        platform_credentials: Vec::new(),
         oversla_sh_base_url: None,
         oversla_sh_api_key: None,
         email_provider: None,
@@ -1783,6 +1784,7 @@ async fn test_service_registry_api() {
     // Start API with real service registry loaded
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),
@@ -1853,7 +1855,7 @@ async fn test_service_registry_api() {
         stripe_usd_lookup_key: "overslash_seat_usd".into(),
         stripe_api_base: "https://api.stripe.com/v1".into(),
         service_base_overrides: std::collections::HashMap::new(),
-        platform_credential: None,
+        platform_credentials: Vec::new(),
         oversla_sh_base_url: None,
         oversla_sh_api_key: None,
         email_provider: None,
@@ -2832,6 +2834,7 @@ async fn start_api_with_registry(
 
     let config = overslash_api::config::Config {
         google_directory: Default::default(),
+        gcp_metadata_url: "http://metadata.google.internal".into(),
         call_result_max_bytes: 1024 * 1024,
         async_execution: Default::default(),
         staged_uploads: Default::default(),
@@ -2902,7 +2905,7 @@ async fn start_api_with_registry(
         stripe_usd_lookup_key: "overslash_seat_usd".into(),
         stripe_api_base: "https://api.stripe.com/v1".into(),
         service_base_overrides: std::collections::HashMap::new(),
-        platform_credential: None,
+        platform_credentials: Vec::new(),
         oversla_sh_base_url: None,
         oversla_sh_api_key: None,
         email_provider: None,

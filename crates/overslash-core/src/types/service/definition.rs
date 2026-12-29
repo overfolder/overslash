@@ -143,6 +143,14 @@ pub struct ServiceDefinition {
     /// exactly the one nobody hand-checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default_additional_properties: bool,
+    /// `info.x-overslash-sensitive`: the service-wide default for
+    /// [`ServiceAction::sensitive`]. Folded into every compiled action like
+    /// `default_additional_properties`, and carried for the same reason — so
+    /// `overlay_discovered_tools` can mark a WhatsApp tool the template never
+    /// listed as sensitive too. A discovered tool is exactly the one nobody
+    /// classified, so it inherits the service's stance rather than `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_sensitive: bool,
     /// Execution runtime. Defaults to `Http` for backwards compat with every
     /// existing template. MCP templates set this to `Mcp` and populate `mcp`.
     #[serde(default, skip_serializing_if = "Runtime::is_default")]
@@ -198,6 +206,33 @@ pub enum McpAuth {
     Bearer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret_name: Option<String>,
+        /// Mint the bearer instead of asking for it. An instance created with
+        /// no `secret_name` and no endpoint of its own (it uses the template's
+        /// `url`) gets a fresh random token, written to the owner's vault and
+        /// bound as its secret. Meant for a shared multi-tenant server that
+        /// creates a session the first time it sees a new token — the
+        /// platform-hosted WhatsApp/Telegram gateways (hosted-runtimes.md,
+        /// Phase 0). An instance that names its own `url` is talking to its
+        /// owner's own server and must still bring that server's token.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        generate: bool,
+        /// With `generate`: the tool Overslash calls, with no arguments, to
+        /// close the tenant's session upstream when the instance that minted
+        /// the token is deleted (whatsapp-mcp-docker's `session_close`). The
+        /// gateway would otherwise keep the session — a linked phone and its
+        /// message cache — until its own idle sweep, if it has one. Best-effort:
+        /// a failure is logged and never blocks the delete.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release_tool: Option<String>,
+        /// A second, deployment-level key sent beside the bearer — the outer
+        /// key of a multi-tenant gateway. See [`McpGateway`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gateway: Option<McpGateway>,
+        /// Per-instance credentials sent as their own header, only on the
+        /// tools that need them (the Telegram gateway's 2FA password on its
+        /// pairing tools). See [`McpSecretHeader`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        headers: Vec<McpSecretHeader>,
     },
     /// `Authorization: Bearer <token>`, where the token is a live OAuth access
     /// token resolved at call time from the caller's connection for `provider`
@@ -211,6 +246,84 @@ pub enum McpAuth {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         scopes: Vec<String>,
     },
+}
+
+/// The gateway key of a shared multi-tenant MCP server: one key for the whole
+/// deployment, in its own header, next to the per-instance bearer that picks
+/// the tenant. The MCP twin of `email.yaml`'s `gateway` scheme.
+///
+/// Resolved like an org-source credential slot: the owner's own copy of
+/// `default_secret_name`, then the org vault (only where the org tier of the
+/// template points — `OrgVaultGate`), then the platform credential for that
+/// name, which is pinned to its own host (D39). With nothing found the header
+/// is omitted when `optional`, so a self-hosted single-tenant server that
+/// expects only the bearer keeps working unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpGateway {
+    /// Header the key rides in, sent verbatim (no `Bearer ` prefix).
+    pub header: String,
+    /// Vault name the key is looked up under. On a *resolved* auth (the copy
+    /// `resolve_effective_mcp` hands the executor) this holds the qualified
+    /// secret path instead, exactly as `secret_name` does.
+    pub default_secret_name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    /// Resolved copies only, never authored (the extractor does not read it):
+    /// the org vault was not admitted for this call, so only the platform
+    /// credential may fill the qualified `default_secret_name`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub platform_only: bool,
+    /// Resolved copies only, never authored: the shipped template the
+    /// platform credential was admitted for on this call
+    /// (`platform_gate::admit`). `None` means the platform rung is closed —
+    /// the key can come only from the vault, or not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+}
+
+/// A per-instance credential an MCP template sends in its own header, on
+/// named tools only (`x-overslash-mcp.auth.headers[]`).
+///
+/// The value comes from the credential slot `secret` declares under
+/// `components.x-overslash-secrets`, bound per instance through the
+/// instance's `credentials` map like an HTTP template's slots. It is always
+/// optional: with nothing bound the header is simply not sent. It never
+/// rides a tool's arguments, so approvals, audit and the agent see none of
+/// it — only the resolved vault path is carried with a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpSecretHeader {
+    /// Header the value rides in, sent verbatim.
+    pub header: String,
+    /// The `x-overslash-secrets` slot key the value is bound under.
+    pub secret: String,
+    /// The tools (MCP tool names) the header is sent on. Never empty.
+    pub tools: Vec<String>,
+    /// Resolved copies only, never authored: the qualified vault path the
+    /// instance binds `secret` to. A resolved copy with no binding is dropped
+    /// instead, so `None` never reaches the executor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl McpAuth {
+    /// A plain bearer: no minting, no gateway key.
+    pub fn bearer(secret_name: Option<String>) -> Self {
+        Self::Bearer {
+            secret_name,
+            generate: false,
+            release_tool: None,
+            gateway: None,
+            headers: Vec::new(),
+        }
+    }
+
+    /// The per-tool secret headers a bearer template declares.
+    pub fn secret_headers(&self) -> &[McpSecretHeader] {
+        match self {
+            Self::Bearer { headers, .. } => headers,
+            _ => &[],
+        }
+    }
 }
 
 impl ServiceDefinition {
@@ -325,6 +438,30 @@ impl ServiceDefinition {
                 if !out.iter().any(|s| s.key == slot.key) {
                     out.push(slot);
                 }
+            }
+        }
+        out
+    }
+
+    /// The credential slots an MCP template's per-tool secret headers read
+    /// (`x-overslash-mcp.auth.headers[].secret`), as declared under
+    /// `components.x-overslash-secrets`.
+    ///
+    /// Deliberately *not* part of [`Self::all_slots`]: everything that reads
+    /// that set treats a sole instance-source slot as the alias of the
+    /// legacy scalar `secret_name`, which on an MCP template is the bearer.
+    /// These slots are bound through `credentials` only.
+    pub fn mcp_header_slots(&self) -> Vec<SecretSlot> {
+        let Some(mcp) = self.mcp.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<SecretSlot> = Vec::new();
+        for h in mcp.auth.secret_headers() {
+            if out.iter().any(|s| s.key == h.secret) {
+                continue;
+            }
+            if let Some(slot) = self.secrets.iter().find(|s| s.key == h.secret) {
+                out.push(slot.clone());
             }
         }
         out
@@ -514,9 +651,7 @@ mod tests {
 
     #[test]
     fn mcp_auth_bearer_serde() {
-        let a = McpAuth::Bearer {
-            secret_name: Some("linear_token".into()),
-        };
+        let a = McpAuth::bearer(Some("linear_token".into()));
         let j = serde_json::to_value(&a).unwrap();
         assert_eq!(
             j,
@@ -528,7 +663,7 @@ mod tests {
 
     #[test]
     fn mcp_auth_bearer_without_secret_name_serde() {
-        let a = McpAuth::Bearer { secret_name: None };
+        let a = McpAuth::bearer(None);
         let j = serde_json::to_value(&a).unwrap();
         assert_eq!(j, serde_json::json!({ "kind": "bearer" }));
         let back: McpAuth = serde_json::from_value(j).unwrap();
@@ -597,6 +732,7 @@ mod tests {
         let svc = ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),
@@ -632,6 +768,7 @@ mod tests {
                 subactions: None,
                 subaction_of: None,
                 additional_properties: false,
+                sensitive: false,
                 success: None,
                 wait_mode: None,
                 handoff_after_ms: None,
@@ -661,6 +798,7 @@ mod tests {
         let svc = ServiceDefinition {
             declared_auth_modes: Vec::new(),
             default_additional_properties: false,
+            default_sensitive: false,
             default_timeout_ms: None,
             secrets: Vec::new(),
             config: Vec::new(),
@@ -678,9 +816,7 @@ mod tests {
             runtime: Runtime::Mcp,
             mcp: Some(McpSpec {
                 url: Some("https://mcp.linear.app/mcp".into()),
-                auth: McpAuth::Bearer {
-                    secret_name: Some("linear_api_token".into()),
-                },
+                auth: McpAuth::bearer(Some("linear_api_token".into())),
                 autodiscover: true,
             }),
             instance_defaults: None,
@@ -693,12 +829,7 @@ mod tests {
         assert_eq!(back.runtime, Runtime::Mcp);
         let mcp = back.mcp.expect("mcp present");
         assert!(mcp.autodiscover);
-        assert_eq!(
-            mcp.auth,
-            McpAuth::Bearer {
-                secret_name: Some("linear_api_token".into())
-            }
-        );
+        assert_eq!(mcp.auth, McpAuth::bearer(Some("linear_api_token".into())));
         let a = &back.actions["search_issues"];
         assert_eq!(a.mcp_tool.as_deref(), Some("search_issues"));
         assert!(!a.disabled);
@@ -711,6 +842,7 @@ mod tests {
             subactions: None,
             subaction_of: None,
             additional_properties: false,
+            sensitive: false,
             success: None,
             wait_mode: None,
             handoff_after_ms: None,

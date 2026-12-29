@@ -3,6 +3,7 @@
 	import { highlightJson } from '#lib/api.ts';
 	import { createResolution } from '#lib/approvals/resolution.svelte.ts';
 	import {
+		displayKey,
 		extractAgentName,
 		humanize,
 		resolutionToast,
@@ -13,6 +14,7 @@
 	import { relativeTime } from '#lib/utils/time.ts';
 	import IdentityPath from '../IdentityPath.svelte';
 	import RiskBadge from './RiskBadge.svelte';
+	import SensitiveBadge from './SensitiveBadge.svelte';
 	import ServiceTile from './ServiceTile.svelte';
 	import { onMount } from 'svelte';
 
@@ -198,6 +200,7 @@
 				>
 			{/if}
 			<RiskBadge risk={current.risk} />
+			{#if current.tags?.includes('sensitive:true')}<SensitiveBadge />{/if}
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="aq-actions" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
 				<button
@@ -217,7 +220,7 @@
 				<button
 					class="aq-iconbtn remember"
 					title={narrowestTier
-						? `Allow & remember · ${narrowestTier.description}\n${narrowestTier.keys.join('\n')}`
+						? `Allow & remember · ${narrowestTier.description}\n${narrowestTier.keys.map(displayKey).join('\n')}`
 						: 'No permission scope to remember — open the request to type one'}
 					aria-label="Allow and remember"
 					disabled={submitting || !narrowestTier}

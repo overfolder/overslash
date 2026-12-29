@@ -87,33 +87,152 @@ const MAX_ALTERNATION_FORMS: usize = 16;
 /// the only braces present are ones we put there. An unterminated or empty
 /// group is returned as-is rather than guessed at.
 fn expand_alternations(key: &str) -> Vec<String> {
-    if !key.contains('{') {
+    let spans = alternation_spans(key);
+    if spans.is_empty() {
         return vec![key.to_string()];
     }
     let mut forms = vec![String::new()];
-    let mut rest = key;
-    while let Some(open) = rest.find('{') {
-        let Some(close) = rest[open..].find('}').map(|i| open + i) else {
+    let mut last = 0;
+    for (open, close) in spans {
+        let head = &key[last..open];
+        let body = &key[open + 1..close];
+        forms = forms
+            .iter()
+            .flat_map(|f| body.split(',').map(move |o| format!("{f}{head}{o}")))
+            .collect();
+        last = close + 1;
+    }
+    for f in &mut forms {
+        f.push_str(&key[last..]);
+    }
+    forms
+}
+
+/// Byte offsets of the `{` and `}` of every group [`expand_alternations`]
+/// expands, in order. Empty when the key expands to itself alone — no group,
+/// a malformed first group, or more combinations than
+/// [`MAX_ALTERNATION_FORMS`].
+///
+/// Shared with [`literal_key`] so the escaper keeps exactly the braces the
+/// key side expands, and escapes every other one.
+fn alternation_spans(key: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut forms = 1usize;
+    let mut from = 0;
+    while let Some(open) = key[from..].find('{').map(|i| from + i) {
+        let Some(close) = key[open..].find('}').map(|i| open + i) else {
             break;
         };
-        let options: Vec<&str> = rest[open + 1..close].split(',').collect();
+        let options: Vec<&str> = key[open + 1..close].split(',').collect();
         if options.len() < 2 || options.iter().any(|o| o.is_empty()) {
             break;
         }
-        if forms.len() * options.len() > MAX_ALTERNATION_FORMS {
-            return vec![key.to_string()];
+        forms *= options.len();
+        if forms > MAX_ALTERNATION_FORMS {
+            return Vec::new();
         }
-        let head = &rest[..open];
-        forms = forms
+        spans.push((open, close));
+        from = close + 1;
+    }
+    spans
+}
+
+/// Characters `glob_match` reads as pattern syntax. `,` only means anything
+/// inside a group, and `!` only at the very start of a pattern or a bracket,
+/// but escaping them everywhere costs nothing and keeps the rule simple.
+const GLOB_META: &[char] = &['*', '?', '[', ']', '{', '}', '!', '\\', ','];
+
+/// Backslash-escape the glob metacharacters of `s[start..end]`, leaving the
+/// alternation groups [`expand_alternations`] would expand intact.
+///
+/// Those groups are the gateway's own syntax (a SQL key's `{name,id}`), and
+/// the key side expands them before matching, so the pattern must keep them to
+/// cover its own key. Anything inside a group other than its braces and
+/// commas is still escaped.
+fn escape_glob_range(s: &str, start: usize, end: usize) -> String {
+    let spans = alternation_spans(s);
+    let mut out = String::with_capacity(s.len() + 4);
+    for (i, c) in s.char_indices() {
+        let structural = spans
             .iter()
-            .flat_map(|f| options.iter().map(move |o| format!("{f}{head}{o}")))
-            .collect();
-        rest = &rest[close + 1..];
+            .any(|&(open, close)| i == open || i == close || (c == ',' && open < i && i < close));
+        if i >= start && i < end && !structural && GLOB_META.contains(&c) {
+            out.push('\\');
+        }
+        out.push(c);
     }
-    for f in &mut forms {
-        f.push_str(rest);
+    out
+}
+
+/// Where the requested value sits in a labelled arg's value, as the `end` to
+/// escape up to. A SQL `table_mut={db}/*` sentinel's trailing `*` is the
+/// gateway's own wildcard — the "statements we could not enumerate" marker —
+/// so it stays live, exactly as remembering the sentinel has always meant.
+fn literal_value_end(label: Option<&str>, rung: &str) -> usize {
+    if label == Some("table_mut") && rung.ends_with("/*") {
+        rung.len() - 1
+    } else {
+        rung.len()
     }
-    forms
+}
+
+/// A rule pattern that covers `key` and no other value: the parts of the key
+/// that came from the request get their glob characters escaped.
+///
+/// A key is minted from what the agent sent, so a recipient of `*` mints
+/// `email:send:recipient=*`. Stored as a rule verbatim that is a wildcard over
+/// every recipient; a recipient of `[` stores a pattern that matches nothing,
+/// not even the call it was remembered from. Escaping is applied only here —
+/// when a rule is *saved from an approval* — and never to minting, so rules
+/// typed by hand and every existing grant keep their meaning.
+///
+/// Escaped: the value of a labelled arg, and the whole arg of an HTTP or
+/// service-HTTP key (a host and path from the request). Left alone: an
+/// unlabelled service-action arg, which is the `*` an unscoped action mints
+/// (or a legacy key), and `secret:` keys, whose parts come from the template.
+/// For a key with no glob characters in those parts the result is `key`
+/// itself, which is what keeps most tiers byte-identical.
+pub fn literal_key(key: &str) -> String {
+    let dk = parse_derived_key(key);
+    let arg_start = dk.service.len() + dk.action.len() + 2;
+    if arg_start > key.len() {
+        return key.to_string();
+    }
+    if dk.service == "secret" {
+        key.to_string()
+    } else if dk.service == "http" || dk.arg.starts_with('/') {
+        escape_glob_range(key, arg_start, key.len())
+    } else if dk.label.is_some() {
+        let value_start = key.len() - dk.value.len();
+        escape_glob_range(
+            key,
+            value_start,
+            literal_value_end(dk.label.as_deref(), key),
+        )
+    } else {
+        key.to_string()
+    }
+}
+
+/// Strip [`literal_key`]'s escapes, for showing a pattern to a person.
+///
+/// Prose and the dashboard read a remembered value the way the approver saw
+/// it in the request; the backslashes are storage syntax. A trailing `\` is
+/// kept, since it escapes nothing.
+pub fn unescape_glob(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some(n) => out.push(n),
+                None => out.push(c),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Does `pattern` cover `key`, in either of the key's [`match_forms`]?
@@ -133,6 +252,14 @@ pub fn key_covers(pattern: &str, key: &str) -> bool {
     rule_matches(pattern, key)
 }
 
+/// Would a grant on the whole of `action` also cover calls to `other`?
+///
+/// Not the same as comparing names when `other` was not held to the action-key
+/// grammar: `pairing/x` and `pairing:x` both answer to a grant on `pairing`.
+pub(crate) fn action_grant_covers(action: &str, other: &str) -> bool {
+    key_covers(&format!("s:{action}:**"), &format!("s:{other}:*"))
+}
+
 /// Parse all permission key strings into structured `DerivedKey`s.
 pub fn derive_keys(permission_keys: &[String]) -> Vec<DerivedKey> {
     permission_keys
@@ -143,19 +270,29 @@ pub fn derive_keys(permission_keys: &[String]) -> Vec<DerivedKey> {
 
 /// Compute the broadening ladder for a single derived key.
 /// Returns a list of progressively broader key strings (including the original).
+///
+/// Every rung is a rule pattern that "Allow & Remember" may store as-is, so any
+/// part copied out of the request is escaped ([`literal_key`]): the narrowest
+/// rung covers its own call and no other value, and a value-carrying broader
+/// rung widens only along the axis it names.
 pub(crate) fn broadening_ladder(dk: &DerivedKey) -> Vec<String> {
-    let mut ladder = vec![dk.key.clone()];
+    let mut ladder = vec![literal_key(&dk.key)];
 
     match dk.service.as_str() {
         "http" => {
             // http:{METHOD}:{host}{path} → http:{METHOD}:{host}/** → http:ANY:{host}/**
             let host = dk.arg.split('/').next().unwrap_or(&dk.arg);
-            let host_wildcard = format!("http:{}:{host}/**", dk.action);
-            if host_wildcard != dk.key {
+            let host_rung = |method: &str| {
+                let rung = format!("http:{method}:{host}/**");
+                let start = "http:".len() + method.len() + 1;
+                escape_glob_range(&rung, start, start + host.len())
+            };
+            let host_wildcard = host_rung(&dk.action);
+            if host_wildcard != ladder[0] {
                 ladder.push(host_wildcard);
             }
             if dk.action != "ANY" {
-                ladder.push(format!("http:ANY:{host}/**"));
+                ladder.push(host_rung("ANY"));
             }
         }
         "secret" => {
@@ -185,12 +322,14 @@ pub(crate) fn broadening_ladder(dk: &DerivedKey) -> Vec<String> {
                 //   table=prod/public.orders → prod/public.orders (any label)
                 //   → table=prod/* (whole DB) → {service}:{action}:**
                 //   → {service}:**
-                ladder.push(format!("{}:{}:{}", dk.service, dk.action, dk.value));
+                ladder.push(value_only_rung(dk));
                 if let Some((db, rest)) = dk.value.split_once('/')
                     && rest != "*"
                     && let Some(label) = &dk.label
                 {
-                    ladder.push(format!("{}:{}:{label}={db}/*", dk.service, dk.action));
+                    let rung = format!("{}:{}:{label}={db}/*", dk.service, dk.action);
+                    let start = rung.len() - db.len() - 2;
+                    ladder.push(escape_glob_range(&rung, start, start + db.len()));
                 }
                 ladder.push(format!("{}:{}:**", dk.service, dk.action));
                 ladder.push(format!("{}:**", dk.service));
@@ -204,7 +343,7 @@ pub(crate) fn broadening_ladder(dk: &DerivedKey) -> Vec<String> {
                 // which for `email:send` is "this address, whichever header it
                 // is on". Unlabelled args skip it.
                 if dk.label.is_some() {
-                    ladder.push(format!("{}:{}:{}", dk.service, dk.action, dk.value));
+                    ladder.push(value_only_rung(dk));
                 }
                 if dk.arg != "*" {
                     ladder.push(format!("{}:{}:*", dk.service, dk.action));
@@ -219,6 +358,14 @@ pub(crate) fn broadening_ladder(dk: &DerivedKey) -> Vec<String> {
     }
 
     ladder
+}
+
+/// `{service}:{action}:{value}` — a labelled key's value under any label, with
+/// the value escaped as [`literal_key`] escapes it.
+fn value_only_rung(dk: &DerivedKey) -> String {
+    let rung = format!("{}:{}:{}", dk.service, dk.action, dk.value);
+    let start = rung.len() - dk.value.len();
+    escape_glob_range(&rung, start, literal_value_end(dk.label.as_deref(), &rung))
 }
 
 #[cfg(test)]
@@ -565,5 +712,74 @@ mod tests {
         ] {
             assert_eq!(match_forms(key).len(), 2, "unexpected expansion of {key}");
         }
+    }
+    #[test]
+    fn literal_key_escapes_only_the_requested_value() {
+        // No glob characters: byte-identical, so ordinary tiers do not move.
+        assert_eq!(
+            literal_key("email:send:recipient=jane@example.com"),
+            "email:send:recipient=jane@example.com"
+        );
+        assert_eq!(
+            literal_key("email:send:recipient=*"),
+            r"email:send:recipient=\*"
+        );
+        assert_eq!(
+            literal_key("github:repo_get:repo=a/[b]"),
+            r"github:repo_get:repo=a/\[b\]"
+        );
+        // The unscoped fallback is the gateway's own wildcard, not a value.
+        assert_eq!(literal_key("github:list_repos:*"), "github:list_repos:*");
+        assert_eq!(literal_key("secret:token:*"), "secret:token:*");
+        assert_eq!(literal_key("http:GET:h.io/a*b?"), r"http:GET:h.io/a\*b\?");
+        assert_eq!(literal_key("gh:GET:/repos/*"), r"gh:GET:/repos/\*");
+        assert_eq!(literal_key("svc"), "svc");
+    }
+
+    #[test]
+    fn literal_key_keeps_the_alternation_it_expands() {
+        let key = "m:q:table={pagila,1}/public.f*";
+        let lit = literal_key(key);
+        assert_eq!(lit, r"m:q:table={pagila,1}/public.f\*");
+        assert!(key_covers(&lit, key));
+        assert!(!key_covers(&lit, "m:q:table={pagila,1}/public.film"));
+        // A brace group the key side does not expand is just text.
+        let lone = "http:GET:h.io/{x}";
+        assert!(key_covers(&literal_key(lone), lone));
+    }
+
+    #[test]
+    fn literal_key_leaves_the_unenumerable_sentinel_live() {
+        let sentinel = "m:q:table_mut={pagila,1}/*";
+        assert_eq!(literal_key(sentinel), sentinel);
+    }
+
+    #[test]
+    fn ladder_escapes_value_carrying_rungs() {
+        let dk = parse_derived_key("email:send:recipient=*");
+        assert_eq!(
+            broadening_ladder(&dk),
+            vec![
+                r"email:send:recipient=\*",
+                r"email:send:\*",
+                "email:send:*",
+                "email:*:*"
+            ]
+        );
+        let dk = parse_derived_key("m:q:table=a*/x");
+        let ladder = broadening_ladder(&dk);
+        assert!(
+            ladder.contains(&r"m:q:table=a\*/*".to_string()),
+            "{ladder:?}"
+        );
+        let dk = parse_derived_key("http:GET:*.io/x");
+        let ladder = broadening_ladder(&dk);
+        assert_eq!(ladder[1], r"http:GET:\*.io/**");
+        assert_eq!(ladder[2], r"http:ANY:\*.io/**");
+    }
+
+    #[test]
+    fn unescape_glob_strips_escapes() {
+        assert_eq!(unescape_glob(r"a\*b\\c\"), r"a*b\c\");
     }
 }

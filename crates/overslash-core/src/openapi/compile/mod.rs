@@ -10,15 +10,15 @@ use serde_json::Value;
 
 use crate::service_icon::ServiceIcon;
 use crate::template_validation::ValidationIssue;
-use crate::types::{Runtime, ServiceAction, ServiceDefinition};
+use crate::types::{Runtime, SecretSource, ServiceAction, ServiceDefinition};
 
 use super::alias::HTTP_METHODS;
 use super::ext::{self, Ext, Pos};
 use super::extract;
 use super::extract::{
-    extract_auth, extract_hosts, extract_http_action, extract_mcp_actions, extract_mcp_spec,
-    extract_platform_action, parse_additional_properties, parse_promoted, parse_success,
-    parse_timeout_ms,
+    extract_auth_with, extract_hosts, extract_http_action, extract_mcp_actions, extract_mcp_spec,
+    extract_platform_action, parse_additional_properties, parse_promoted, parse_sensitive,
+    parse_success, parse_timeout_ms,
 };
 
 /// Lower a normalized OpenAPI document into a [`ServiceDefinition`].
@@ -139,6 +139,18 @@ pub fn compile_service(
     )
     .unwrap_or(false);
 
+    // Service-wide sensitivity default, folded into each action below. Same
+    // warning-not-error stance as the key above, but the fallback points the
+    // other way: a malformed value reads as *sensitive*. Marking an action
+    // sensitive only ever adds a human, so failing closed here is the
+    // direction a quoting mistake must not be able to undo.
+    let default_sensitive = parse_sensitive(
+        info.and_then(|i| ext::get(i, Pos::Info, Ext::Sensitive)),
+        "info",
+        &mut warnings,
+    )
+    .unwrap_or(false);
+
     // Service-wide success predicate, folded below onto the HTTP operations
     // that do not declare their own. A warning, like the other `info` keys. A
     // malformed one falls back to judging by status alone, which is what every
@@ -160,7 +172,20 @@ pub fn compile_service(
         Pos::Server,
     );
 
-    let creds = match extract_auth(root.get("components")) {
+    // Slots an MCP template's per-tool secret headers read count as read; the
+    // raw block is consulted here because the MCP spec is lowered later.
+    let header_reads: Vec<&str> = ext::get(root, Pos::Root, Ext::Mcp)
+        .and_then(|m| m.get("auth"))
+        .and_then(|a| a.get("headers"))
+        .and_then(Value::as_array)
+        .map(|hs| {
+            hs.iter()
+                .filter_map(|h| h.get("secret").and_then(Value::as_str))
+                .map(str::trim)
+                .collect()
+        })
+        .unwrap_or_default();
+    let creds = match extract_auth_with(root.get("components"), &header_reads) {
         Ok(c) => c,
         Err(mut es) => {
             errors.append(&mut es);
@@ -201,6 +226,7 @@ pub fn compile_service(
                     path_level_params,
                     root_security,
                     default_additional_properties,
+                    default_sensitive,
                     &mut actions,
                 ) {
                     Ok(()) => {}
@@ -259,10 +285,40 @@ pub fn compile_service(
     let mcp = if runtime == Runtime::Mcp {
         match extract_mcp_spec(root) {
             Ok(spec) => {
+                // Each per-tool secret header reads a declared, per-instance
+                // slot: an org-wide secret has no business in one tenant's
+                // header, and an undeclared one could never be bound.
+                for (i, h) in spec.auth.secret_headers().iter().enumerate() {
+                    let at = format!("x-overslash-mcp.auth.headers[{i}].secret");
+                    match secrets.iter().find(|s| s.key == h.secret) {
+                        None => errors.push(ValidationIssue::new(
+                            "mcp_invalid",
+                            format!(
+                                "secret header `{}` reads `{}`, which \
+                                 components.x-overslash-secrets does not declare",
+                                h.header, h.secret
+                            ),
+                            at,
+                        )),
+                        Some(slot) if slot.source != SecretSource::Instance => {
+                            errors.push(ValidationIssue::new(
+                                "mcp_invalid",
+                                format!(
+                                    "secret header `{}` reads `{}`, an org-source slot; \
+                                     a secret header carries a per-instance credential",
+                                    h.header, h.secret
+                                ),
+                                at,
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
                 if let Err(mut es) = extract_mcp_actions(
                     root,
                     spec.autodiscover,
                     default_additional_properties,
+                    default_sensitive,
                     &mut actions,
                     &mut warnings,
                 ) {
@@ -360,6 +416,7 @@ pub fn compile_service(
             actions,
             default_timeout_ms,
             default_additional_properties,
+            default_sensitive,
             runtime,
             mcp,
             // Only the fold sets these; a shipped template expresses its
@@ -404,7 +461,11 @@ fn parse_summary(raw: Option<&Value>, warnings: &mut Vec<ValidationIssue>) -> Op
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_permission;
+#[cfg(test)]
 mod tests_relaxed_args;
+#[cfg(test)]
+mod tests_sensitive;
 #[cfg(test)]
 mod tests_subactions;
 #[cfg(test)]
