@@ -164,10 +164,12 @@ pagerduty_enabled = true
 alert_email       = "alert@overslash.com"
 
 # Principals whose `tofu plan`/`apply` secret reads do not alert (their Console,
-# gcloud and db-shell reads still do). factory@ is the Claude session on
-# factory.angelmartin.name.
+# gcloud and db-shell reads still do). angel@overspiral.com is the org
+# identity infra is applied as (org policies need it). factory@ is the Claude
+# session on factory.angelmartin.name.
 terraform_operators = [
   "amanuelmartincanto@gmail.com",
+  "angel@overspiral.com",
   "factory@software-factory-491814.iam.gserviceaccount.com",
 ]
 

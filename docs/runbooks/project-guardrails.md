@@ -52,8 +52,9 @@ Infra is never auto-applied. This page is the human half.
   means `cloudresourcemanager.googleapis.com` must already be enabled there, which it is
   on both projects.
 - **Secret-read alert.** `terraform_operators` (tfvars) lists the principals whose
-  `tofu plan` secret reads do not page. If you apply as `angel@overspiral.com`, add it there
-  first, or expect an `AccessSecretVersion` alert per plan.
+  `tofu plan` secret reads do not page. `angel@overspiral.com` is listed in both envs; if
+  you apply as anyone else, add them there first, or expect an `AccessSecretVersion` alert
+  per plan.
 - **Nothing depends on the default Compute SA.** Measured 2026-10-27, both projects:
   - Cloud Run services and jobs run as `overslash-<env>-{run,exporter,shortener,overfwd}`.
   - Cloud Build triggers run as `overslash-<env>-build`.
