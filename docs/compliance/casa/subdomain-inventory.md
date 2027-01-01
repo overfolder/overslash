@@ -106,7 +106,7 @@ after it, but a value that is present must still match; `-` for `absent`). The o
 | `*.api.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash-dev` Cloud Run | Per-org dev API hosts (`api_host_suffix`); **accepted risk**, see Findings |
 | `mailbox.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | overfwd Mailbox Gateway |
 | `mailbox.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | overfwd Mailbox Gateway |
-| `whatsapp.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`). `dns` until the prod apply creates its domain mapping, then `tls` |
+| `whatsapp.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`) |
 | `telegram.mcp.overslash.com` | CNAME | `ghs.googlehosted.com` | dns | GCP `overslash` Cloud Run | Reserved for the hosted Telegram MCP gateway; no domain mapping yet (not in `prod.tfvars`). Becomes `tls` when it is added |
 | `whatsapp.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted WhatsApp MCP gateway (`hosted_mcp_gateways`) |
 | `telegram.mcp.dev.overslash.com` | CNAME | `ghs.googlehosted.com` | tls | GCP `overslash-dev` Cloud Run | Hosted Telegram MCP gateway (`hosted_mcp_gateways`) |
