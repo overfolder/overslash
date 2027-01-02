@@ -2364,3 +2364,112 @@ async fn seed_email_instance_named(
         grant.status()
     );
 }
+
+/// A reply: the approval shows who else it reaches (Cc/Bcc), where answers
+/// go (Reply-To) and which message it answers; once covered, the threading
+/// fields reach the gateway intact. `reply_to` adds no recipient, so it must
+/// not widen the permission keys a grant has to cover.
+#[tokio::test]
+async fn email_send_reply_discloses_and_forwards_threading_fields() {
+    let pool = common::test_pool().await;
+    let (gateway_url, sink) = start_mock_overfwd().await;
+    let (base, client) = start_api_with_registry(pool, None).await;
+    let (_org_id, ident_id, agent_key, admin_key) = bootstrap_org_identity(&base, &client).await;
+    seed_email_instance(&base, &client, &admin_key, &gateway_url).await;
+
+    let send = |params: Value| {
+        let base = base.clone();
+        let agent_key = agent_key.clone();
+        async move {
+            reqwest::Client::new()
+                .post(format!("{base}/v1/actions/call"))
+                .header("Authorization", format!("Bearer {agent_key}"))
+                .json(&json!({ "service": "email", "action": "send", "params": params }))
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let params = json!({
+        "from": MAILBOX_USER,
+        "to": ["a@example.com"],
+        "cc": ["b@example.com", "c@example.com"],
+        "bcc": ["d@example.com"],
+        // Outside the grant below: it must not matter, a Reply-To is no recipient.
+        "reply_to": "replies@elsewhere.test",
+        "in_reply_to": "<parent@mail.example.com>",
+        "references": ["root@mail.example.com", "parent@mail.example.com"],
+        "subject": "Re: Status",
+        "text": "Sounds good."
+    });
+
+    // Ungranted → pending, with every header that changes who sees it.
+    let exec = send(params.clone()).await;
+    assert_eq!(
+        exec["status"].as_str(),
+        Some("pending_approval"),
+        "{exec:?}"
+    );
+    let disclosed = exec["disclosed_fields"]
+        .as_array()
+        .expect("disclosed_fields");
+    let by_label = |label: &str| -> Option<String> {
+        disclosed
+            .iter()
+            .find(|f| f["label"] == json!(label))
+            .and_then(|f| f["value"].as_str())
+            .map(str::to_string)
+    };
+    assert_eq!(
+        by_label("Cc").as_deref(),
+        Some("b@example.com, c@example.com")
+    );
+    assert_eq!(by_label("Bcc").as_deref(), Some("d@example.com"));
+    assert_eq!(
+        by_label("Reply-To").as_deref(),
+        Some("replies@elsewhere.test")
+    );
+    assert_eq!(
+        by_label("In reply to").as_deref(),
+        Some("<parent@mail.example.com>")
+    );
+
+    // A plain send shows none of the optional rows.
+    let plain = call_send(&base, &agent_key, json!(["a@example.com"])).await;
+    let plain_labels: Vec<&str> = plain["disclosed_fields"]
+        .as_array()
+        .expect("disclosed_fields")
+        .iter()
+        .filter_map(|f| f["label"].as_str())
+        .collect();
+    for absent in ["Cc", "Bcc", "Reply-To", "In reply to"] {
+        assert!(
+            !plain_labels.contains(&absent),
+            "{absent} shown: {plain_labels:?}"
+        );
+    }
+
+    // Covering the recipients is enough — reply_to is not a permission key.
+    grant(
+        &base,
+        &client,
+        &admin_key,
+        ident_id,
+        "email:send:*@example.com",
+    )
+    .await;
+    let exec = send(params).await;
+    assert_eq!(exec["status"].as_str(), Some("called"), "{exec:?}");
+    let captured = sink.lock().unwrap();
+    let body = &captured.first().expect("gateway saw no request").body;
+    assert_eq!(body["reply_to"], json!(["replies@elsewhere.test"]));
+    assert_eq!(body["in_reply_to"], json!("<parent@mail.example.com>"));
+    assert_eq!(
+        body["references"],
+        json!(["root@mail.example.com", "parent@mail.example.com"])
+    );
+    assert_eq!(body["cc"], json!(["b@example.com", "c@example.com"]));
+}
