@@ -259,6 +259,8 @@ paths:
         Fetch one message in full (headers plus body) by its IMAP UID. UIDs
         come from a prior `search` in the same folder and are unique only
         within that folder — a UID from INBOX will not resolve in Archive.
+        The result carries what a reply needs: `cc`, `reply_to`, the
+        message's own `message_id`, and its `references`.
       risk: read
       sensitive: true
       requestBody:
@@ -282,13 +284,18 @@ paths:
       operationId: send
       summary: "Send email '{subject}' to {to}"
       description: >-
-        Send an email from this mailbox over SMTP. `to`, `cc`, and `bcc` each
-        accept either a list of addresses or a single comma-separated string.
+        Send an email from this mailbox over SMTP. `to`, `cc`, `bcc`, and
+        `reply_to` each accept either a list of addresses or a single comma-separated string.
         At least one of `text` or `html` is required. To attach files, stage
         each one first with the overslash service's `upload_file` action (the
         bytes go straight to the gateway, never through you), then pass
         `attachments: [{"upload_id": "…"}]` — up to 20 files and 10 MiB in
         total per message.
+        To reply to a message, `get` it first, then send with `in_reply_to`
+        set to its `message_id` and `references` set to its `references`
+        followed by that `message_id`, so the reply threads in the
+        recipient's client; answer its `reply_to` (or `from`) and keep its
+        `cc` for a reply-all. `reply_to` sets where answers to this message go.
       risk: write
       # Permission keys are derived per *recipient*, across all three headers:
       # each address in `to`/`cc`/`bcc` mints one
@@ -313,6 +320,18 @@ paths:
           filter: '.body.to | if type == "array" then join(", ") else . end'
         - label: From
           filter: .body.from
+        # Cc/Bcc are recipients like To, and Reply-To redirects the answers
+        # away from From — all three change who the conversation reaches, so
+        # an approver sees them. `// empty` drops the row when the field is
+        # absent or an empty list joins to "".
+        - label: Cc
+          filter: '.body.cc // empty | if type == "array" then join(", ") else . end | select(. != "")'
+        - label: Bcc
+          filter: '.body.bcc // empty | if type == "array" then join(", ") else . end | select(. != "")'
+        - label: Reply-To
+          filter: '.body.reply_to // empty | if type == "array" then join(", ") else . end | select(. != "")'
+        - label: In reply to
+          filter: .body.in_reply_to // empty
         - label: Subject
           primary: true
           filter: .body.subject
@@ -356,6 +375,32 @@ paths:
                   items:
                     type: string
                   description: Blind-carbon-copy recipients.
+                # Reply-To is a header only: it adds no recipient to this
+                # message, so it is deliberately not in `scope_param` — but
+                # it is disclosed, since it decides where answers go.
+                reply_to:
+                  type: array
+                  items:
+                    type: string
+                  description: >-
+                    Where replies should go (Reply-To), when that is not
+                    `from`.
+                # Threading (RFC 5322 §3.6.4). overfwd ≥ 0.7 writes these as
+                # In-Reply-To / References; ids are accepted with or without
+                # angle brackets.
+                in_reply_to:
+                  type: string
+                  description: >-
+                    The `message_id` of the message being answered (from
+                    `get`), written as In-Reply-To.
+                references:
+                  type: array
+                  items:
+                    type: string
+                  description: >-
+                    The thread's message ids, oldest first, written as
+                    References — for a reply, the original's `references`
+                    followed by its `message_id`. Defaults to `in_reply_to`.
                 subject:
                   type: string
                   description: The Subject header.
